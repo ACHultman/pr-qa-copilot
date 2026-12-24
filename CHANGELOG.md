@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+- Added an MCP server (`bin/pr-qa-copilot-mcp.js`, stdio) with `run_qa`, `get_qa_report`, and `get_pr_qa_report`, so a coding agent can run the same checks locally
+- Extracted the browser engine into `src/qa.js`; the Action and the MCP server both call it
+- PR comments now embed a machine-readable copy of the report in a hidden HTML comment
+- Journey failures record which step failed (`failedStep`), and `summary.json` gains `passed`, `issueCount`, `startedAt`, and `durationMs`
+- Fixed: a page deleted by the PR was added to the routes under test and reported as a 404
+- Fixed: Playwright's terminal colour codes leaked into journey failure messages in the PR comment
+- Fixed: `github_token` was documented as defaulting to `github.token` but was required
+- Fixed: a run that threw (for example, no preview found) exited 1 without an error annotation
+- The self-demo workflow now tests a fixture site served on the runner instead of example.com, which no longer has the heading the demo journey asserted
+- CI runs integration tests against real Chromium
+- Removed the `lint` script that printed "no lint configured", the unused `.pr-qa-copilotrc` example, and the mock screenshots from the README
+
 ## 0.5.2
 - Make `expectText` wait and retry across client-side navigation before failing
 

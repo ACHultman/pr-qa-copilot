@@ -32,16 +32,13 @@ Start with **5–15** routes. Static Next.js routes changed in a pull request ar
 
 ### 4) Pro features (license key)
 Pixel diffs (and other Pro-only features) require a license key:
-- You&apos;ll set `license_key` in the action inputs (usually wired from a repo secret like `PR_QA_LICENSE_KEY`).
+- You'll set `license_key` in the action inputs (usually wired from a repo secret like `PR_QA_LICENSE_KEY`).
 - Without a valid key, the action still captures screenshots + uploads the gallery artifact, but skips diffs.
 
 ### 5) Auth requirements (if any)
-If your app requires login, we need one of:
-- a test user credential stored in GitHub Secrets, or
-- a magic-link flow we can automate, or
-- a cookie/token injection strategy.
+If your app requires login, we need a dedicated test user whose credentials live in GitHub Secrets. Journeys sign in through the login form and read the credentials from environment variables.
 
-(MVP is unauthenticated. Auth flows are part of pilot tuning.)
+Magic-link logins and cookie or token injection are not supported by the action today. If your app needs one of those, say so up front and we will scope it before the pilot starts.
 
 ## What we do during onboarding
 1) Add a workflow file (you review + approve).
@@ -53,7 +50,23 @@ If your app requires login, we need one of:
 
 ## Support + iteration
 - First week: quick iteration on flaky routes/timeouts.
-- Ongoing: monthly tuning budget included (see README pricing).
+- Ongoing: monthly tuning is included in the pilot price.
+
+## Pricing
+- **$399/month** for up to 3 repositories
+- **$999/month** for agencies with up to 10 repositories
+- Month to month. Cancel anytime; service ends at the end of the paid period.
+
+## Pilot agreement, in plain English
+What I do:
+- Set up the action on one repository and get a first successful run with its artifact
+- Iterate on flaky routes (timeouts, waits, expected console noise) within the pilot scope
+- Answer pilot issues promptly, best effort
+
+What you do:
+- Provide repository access and a preview or staging URL strategy
+- Provide a route list and, if needed, test credentials
+- Tell me what was useful and what was a false positive
 
 ## Contact
 - Email: adam@hultman.dev
