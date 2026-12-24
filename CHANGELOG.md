@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file.
 - Added ESLint (flat config) with zero warnings allowed, in CI
 - `licensing/` has tests and its own CI job
 - `licensing/` moves to `stripe` 23 (from 16). The SDK now sends its own pinned API version instead of `2024-06-20`, and new tests drive the real SDK against a local server to check the checkout and subscription-search requests
+- Visual diffs use `pixelmatch` 8 (from 5), which measures colour difference in OKLab instead of YIQ. The threshold is unchanged; a diff percentage for the same pair of screenshots can differ slightly from earlier releases, mostly by catching low-contrast changes in dark themes that were missed before. The comparison now has unit tests and a real-browser test
 - Removed leftovers nothing referenced: `playwright/visual.spec.ts`, `playwright.config.ts`, `examples/nextjs`, `.env.example`, the `ncc build` script, and `renovate.json` (Dependabot stays)
 
 ## 0.5.2

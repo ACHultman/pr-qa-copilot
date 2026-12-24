@@ -194,3 +194,32 @@ test('aborting a concurrent run keeps the routes that finished, in order', async
   assert.equal(summary.aborted, true);
   assert.deepEqual(summary.results.map((result) => result.path), ['/', '/login']);
 });
+
+test('with diffs enabled a route is compared to its committed baseline', async () => {
+  // The baselines are what the engine itself captured: / as it is, and /login
+  // filed under the name of /account so that route no longer matches.
+  const first = await run('baseline-capture', { paths: ['/', '/login', '/account'] });
+  const baselineDir = path.join(outRoot, 'baselines');
+  await fsp.mkdir(baselineDir);
+  const shots = path.join(first.outDir, 'screenshots');
+  await fsp.copyFile(path.join(shots, 'home.png'), path.join(baselineDir, 'home.png'));
+  await fsp.copyFile(path.join(shots, 'login.png'), path.join(baselineDir, 'account.png'));
+
+  const { summary, outDir } = await run('compared', {
+    paths: ['/', '/account', '/login'],
+    baselineDir,
+    enableDiffs: true,
+  });
+  const [home, account, login] = summary.results;
+
+  assert.deepEqual({ status: home.status, mismatch: home.mismatch }, { status: 'PASSED', mismatch: 0 });
+  assert.equal(account.status, 'VISUAL_DIFF');
+  const differing = account.mismatch ?? 0;
+  assert.ok(differing > 0 && differing < 0.2, `a few lines of text differ, got ${account.mismatch}`);
+  assert.ok(fs.statSync(path.join(outDir, 'diffs', 'account.png')).size > 0);
+  assert.deepEqual({ status: login.status, mismatch: login.mismatch }, { status: 'PASSED', mismatch: null }, 'no baseline, no comparison');
+  assert.equal(summary.passed, true, 'a visual diff is reported, not counted as an issue');
+
+  const withoutLicense = await run('not-compared', { paths: ['/account'], baselineDir });
+  assert.equal(withoutLicense.summary.results[0].mismatch, null, 'baselines are ignored unless diffs are enabled');
+});
