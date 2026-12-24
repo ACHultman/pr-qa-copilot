@@ -14,6 +14,16 @@ All notable changes to this project will be documented in this file.
 - The self-demo workflow now tests a fixture site served on the runner instead of example.com, which no longer has the heading the demo journey asserted
 - CI runs integration tests against real Chromium
 - Removed the `lint` script that printed "no lint configured", the unused `.pr-qa-copilotrc` example, and the mock screenshots from the README
+- Routes now load through a bounded worker pool, three at a time by default, each in its own browser context. New `concurrency` input (1 to 8) and `run_qa` argument. Results keep the order the paths were given. Journeys still run one at a time
+- Changed: each route starts with clean cookies and storage. Before, every route shared one page, so state left by one route was still there for the next
+- Fixed: with a personal access token as `github_token` the Action posted a new comment on every run, because it only recognised its own comment when the author was a bot. It now matches on the hidden marker, which every release has written, so existing comments keep being updated
+- Fixed: the license endpoint built its Stripe search query by string concatenation and escaped only single quotes. Keys must now be version 4 UUIDs, values are quoted as Stripe's search syntax documents, and the returned subscription must carry the key
+- A `license_key` the server rejects and a license server that cannot answer now log different warnings and get different sentences in the PR comment. Before, both were silent and the comment said to add a valid key
+- The Action downloads only the Chromium headless shell, not the full browser build it never launched
+- `npm run typecheck` now checks something: `strict` type checking of the JavaScript source through JSDoc, zero errors, in CI
+- Added ESLint (flat config) with zero warnings allowed, in CI
+- `licensing/` has tests and its own CI job
+- Removed leftovers nothing referenced: `playwright/visual.spec.ts`, `playwright.config.ts`, `examples/nextjs`, `.env.example`, the `ncc build` script, and `renovate.json` (Dependabot stays)
 
 ## 0.5.2
 - Make `expectText` wait and retry across client-side navigation before failing
