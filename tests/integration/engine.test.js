@@ -1,0 +1,145 @@
+// Drives real Chromium against tests/fixtures/site.js.
+// Needs `npx playwright install chromium`.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const os = require('os');
+const path = require('path');
+const fs = require('fs');
+const fsp = require('fs/promises');
+
+const { runQA } = require('../../src/qa');
+const { parseJourneyConfig } = require('../../src/lib');
+const { startFixtureSite } = require('../fixtures/site');
+
+let site;
+let outRoot;
+
+test.before(async () => {
+  site = await startFixtureSite();
+  outRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'pr-qa-engine-'));
+});
+
+test.after(async () => {
+  await site.close();
+  await fsp.rm(outRoot, { recursive: true, force: true });
+});
+
+const run = (name, options) =>
+  runQA({
+    baseUrl: site.url,
+    viewport: { width: 800, height: 600 },
+    outDir: path.join(outRoot, name),
+    waitAfterLoadMs: 50,
+    ...options,
+  });
+
+test('a healthy route and a completed journey pass and leave evidence on disk', async () => {
+  const progress = [];
+  const { summary, outDir } = await run('healthy', {
+    paths: ['/'],
+    journeys: parseJourneyConfig({
+      journeys: [
+        {
+          name: 'Sign in',
+          startPath: '/login',
+          steps: [
+            { action: 'fill', selector: '#email', value: '${QA_EMAIL}' },
+            { action: 'click', selector: 'button[type=submit]' },
+            { action: 'expectUrl', value: '/account?user=qa%40example.com' },
+            { action: 'expectText', selector: '#who', value: 'Signed in as qa@example.com' },
+          ],
+        },
+      ],
+    }),
+    journeyEnv: { QA_EMAIL: 'qa@example.com' },
+    onProgress: (update) => progress.push(update),
+  });
+
+  assert.equal(summary.passed, true);
+  assert.equal(summary.issueCount, 0);
+  assert.equal(summary.results[0].status, 'PASSED');
+  assert.deepEqual(
+    { status: summary.journeys[0].status, steps: summary.journeys[0].stepsCompleted },
+    { status: 'PASSED', steps: 4 },
+  );
+  assert.deepEqual(progress, [
+    { completed: 1, total: 2, label: '/' },
+    { completed: 2, total: 2, label: 'Sign in' },
+  ]);
+
+  for (const file of ['screenshots/home.png', 'journeys/01-Sign_in.png', 'index.html', 'summary.json']) {
+    assert.ok(fs.statSync(path.join(outDir, file)).size > 0, `${file} should exist`);
+  }
+  assert.deepEqual(JSON.parse(await fsp.readFile(path.join(outDir, 'summary.json'), 'utf8')), summary);
+});
+
+test('a broken page reports its console error, uncaught exception, and failed API call', async () => {
+  const { summary } = await run('broken', { paths: ['/broken', '/missing'] });
+  const [broken, missing] = summary.results;
+
+  assert.equal(broken.status, 'RUNTIME_ISSUES');
+  assert.deepEqual(
+    broken.issues.map((issue) => `${issue.type}: ${issue.message}`).sort(),
+    [
+      'console: checkout widget failed to mount',
+      `http: 500 ${site.url}/api/cart`,
+      'page: cart total is undefined',
+    ],
+  );
+  assert.equal(missing.status, 'RUNTIME_ISSUES');
+  assert.deepEqual(missing.issues.map((issue) => issue.message), [`404 ${site.url}/missing`]);
+  assert.equal(summary.passed, false);
+  assert.equal(summary.issueCount, 4);
+});
+
+test('ignore_console_patterns silences only matching console errors', async () => {
+  const { summary } = await run('ignored', {
+    paths: ['/broken'],
+    ignoreConsolePatterns: ['widget failed'],
+  });
+  assert.deepEqual(summary.results[0].issues.map((issue) => issue.type).sort(), ['http', 'page']);
+});
+
+test('a journey that cannot finish names the failing step and still captures a screenshot', async () => {
+  const { summary, outDir } = await run('stuck', {
+    journeys: parseJourneyConfig({
+      journeys: [
+        {
+          name: 'Reach billing',
+          startPath: '/',
+          steps: [
+            { action: 'click', selector: 'a[href="/login"]' },
+            { action: 'click', selector: '#does-not-exist', timeoutMs: 1000 },
+            { action: 'expectUrl', value: '/billing' },
+          ],
+        },
+      ],
+    }),
+  });
+  const [journey] = summary.journeys;
+
+  assert.equal(journey.status, 'ERROR');
+  assert.equal(journey.stepsCompleted, 1);
+  assert.deepEqual(journey.failedStep, { number: 2, action: 'click', selector: '#does-not-exist' });
+  assert.match(journey.error, /Timeout 1000ms exceeded/);
+  assert.doesNotMatch(journey.error, /\u001b/);
+  assert.equal(journey.url, `${site.url}/login`);
+  assert.ok(fs.statSync(path.join(outDir, journey.screenshotFile)).size > 0);
+  assert.equal(summary.issueCount, 1);
+});
+
+test('aborting mid-run closes the browser promptly and keeps what finished', async () => {
+  const controller = new AbortController();
+  const started = Date.now();
+  const { summary } = await run('aborted', {
+    paths: ['/', '/slow', '/login'],
+    signal: controller.signal,
+    onProgress: () => setTimeout(() => controller.abort(), 200),
+  });
+
+  assert.ok(Date.now() - started < 10_000, 'should not wait out the 45s navigation timeout');
+  assert.equal(summary.aborted, true);
+  assert.equal(summary.passed, false);
+  assert.deepEqual(summary.results.map((result) => result.path), ['/']);
+});
