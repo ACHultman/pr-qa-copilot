@@ -1,5 +1,5 @@
 // Entry point for action.yml.
-// @actions/core is ESM-only, so src/run.js loads it dynamically.
+// @actions/core is ESM-only, so it is loaded with a dynamic import.
 const { main } = require('../src/run');
 
 main().catch(async (e) => {

@@ -8,9 +8,14 @@
 
 const http = require('http');
 
+/**
+ * @param {string} title
+ * @param {string} body
+ */
 const page = (title, body) =>
   `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body>${body}</body></html>`;
 
+/** @type {Record<string, (url: URL) => string | null>} */
 const routes = {
   '/': () => page('Home', '<main><h1>Fixture home</h1><a href="/login">Sign in</a></main>'),
   '/login': () =>
@@ -33,13 +38,42 @@ const routes = {
          fetch('/api/cart').then(() => { throw new Error('cart total is undefined'); });
        </script>`,
     ),
+  // Complains if anything from an earlier visit is still in the browser.
+  '/visits': () =>
+    page(
+      'Visits',
+      `<main><h1>Visits</h1></main>
+       <script>
+         const visits = Number(localStorage.getItem('visits') || 0) + 1;
+         localStorage.setItem('visits', String(visits));
+         if (visits > 1 || document.cookie.includes('seen=1')) console.error('state leaked from an earlier route');
+         document.cookie = 'seen=1; path=/';
+       </script>`,
+    ),
   // Accepts the connection and never answers. Used to test cancellation.
   '/slow': () => null,
 };
 
-function startFixtureSite({ port = 0 } = {}) {
+/**
+ * @param {object} [options]
+ * @param {number} [options.port] 0 picks a free one
+ * @param {number} [options.latencyMs] delay added to every response
+ * @returns {Promise<{ url: string, close: () => Promise<void> }>}
+ */
+function startFixtureSite({ port = 0, latencyMs = 0 } = {}) {
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://fixture');
+    // ?delay=MS holds one response back; latencyMs holds all of them back.
+    const delay = latencyMs + (Number(new URL(req.url || '/', 'http://fixture').searchParams.get('delay')) || 0);
+    if (delay > 0) setTimeout(() => respond(req, res), delay);
+    else respond(req, res);
+  });
+
+  /**
+   * @param {http.IncomingMessage} req
+   * @param {http.ServerResponse} res
+   */
+  function respond(req, res) {
+    const url = new URL(req.url || '/', 'http://fixture');
     if (url.pathname === '/api/cart') {
       res.writeHead(500, { 'content-type': 'application/json' });
       res.end('{"error":"boom"}');
@@ -55,16 +89,17 @@ function startFixtureSite({ port = 0 } = {}) {
     if (html === null) return; // /slow never answers
     res.writeHead(200, { 'content-type': 'text/html' });
     res.end(html);
-  });
+  }
 
   return new Promise((resolve) => {
     server.listen(port, '127.0.0.1', () => {
+      const address = /** @type {import('net').AddressInfo} */ (server.address());
       resolve({
-        url: `http://127.0.0.1:${server.address().port}`,
+        url: `http://127.0.0.1:${address.port}`,
         close: () =>
           new Promise((done) => {
             server.closeAllConnections();
-            server.close(done);
+            server.close(() => done());
           }),
       });
     });

@@ -122,8 +122,9 @@ test('a journey that cannot finish names the failing step and still captures a s
   assert.equal(journey.status, 'ERROR');
   assert.equal(journey.stepsCompleted, 1);
   assert.deepEqual(journey.failedStep, { number: 2, action: 'click', selector: '#does-not-exist' });
+  assert.ok(journey.error && journey.screenshotFile);
   assert.match(journey.error, /Timeout 1000ms exceeded/);
-  assert.doesNotMatch(journey.error, /\u001b/);
+  assert.equal(journey.error.includes('\u001b'), false, 'no terminal colour codes');
   assert.equal(journey.url, `${site.url}/login`);
   assert.ok(fs.statSync(path.join(outDir, journey.screenshotFile)).size > 0);
   assert.equal(summary.issueCount, 1);
@@ -134,6 +135,7 @@ test('aborting mid-run closes the browser promptly and keeps what finished', asy
   const started = Date.now();
   const { summary } = await run('aborted', {
     paths: ['/', '/slow', '/login'],
+    concurrency: 1,
     signal: controller.signal,
     onProgress: () => setTimeout(() => controller.abort(), 200),
   });
@@ -142,4 +144,53 @@ test('aborting mid-run closes the browser promptly and keeps what finished', asy
   assert.equal(summary.aborted, true);
   assert.equal(summary.passed, false);
   assert.deepEqual(summary.results.map((result) => result.path), ['/']);
+});
+
+test('routes run concurrently but are reported in the order they were given', async () => {
+  const progress = [];
+  const paths = ['/?delay=700', '/login', '/account', '/broken'];
+  const { summary } = await run('pooled', {
+    paths,
+    concurrency: 3,
+    onProgress: (update) => progress.push(update),
+  });
+
+  assert.deepEqual(summary.results.map((result) => result.path), paths);
+  assert.deepEqual(summary.results.map((result) => result.status), ['PASSED', 'PASSED', 'PASSED', 'RUNTIME_ISSUES']);
+  // The slow first route finishes after routes that started later, which is
+  // only possible if they overlapped.
+  assert.notEqual(progress[0].label, '/?delay=700');
+  assert.deepEqual(progress.map((update) => update.completed), [1, 2, 3, 4]);
+  assert.deepEqual(progress.map((update) => update.label).sort(), [...paths].sort());
+});
+
+test('every route gets a clean browser context, at any concurrency', async () => {
+  // /visits logs a console error if it finds a cookie or localStorage entry
+  // left by an earlier load.
+  const paths = ['/visits', '/visits?again=1', '/visits?again=2', '/visits?again=3'];
+  for (const concurrency of [1, 3]) {
+    const { summary } = await run(`isolated-${concurrency}`, { paths, concurrency });
+    assert.deepEqual(
+      summary.results.map((result) => [result.status, result.issues.length]),
+      paths.map(() => ['PASSED', 0]),
+      `concurrency ${concurrency}`,
+    );
+  }
+});
+
+test('aborting a concurrent run keeps the routes that finished, in order', async () => {
+  const controller = new AbortController();
+  let finished = 0;
+  const { summary } = await run('aborted-pool', {
+    paths: ['/slow', '/', '/login'],
+    concurrency: 2,
+    signal: controller.signal,
+    onProgress: () => {
+      finished += 1;
+      if (finished === 2) controller.abort();
+    },
+  });
+
+  assert.equal(summary.aborted, true);
+  assert.deepEqual(summary.results.map((result) => result.path), ['/', '/login']);
 });

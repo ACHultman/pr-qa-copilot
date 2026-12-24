@@ -17,7 +17,8 @@ test('buildVercelRequestHeaders creates the documented automation headers', () =
 });
 
 test('attachScopedRequestHeaders sends secrets only to the preview origin', async () => {
-  let handler;
+  /** @type {(route: unknown) => Promise<void>} */
+  let handler = async () => assert.fail('route was never registered');
   const page = {
     async route(pattern, callback) {
       assert.equal(pattern, '**/*');

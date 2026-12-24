@@ -1,6 +1,5 @@
 node_modules
-/dist
-/.playwright
-/artifacts
 .DS_Store
 .env
+# Written by a local run of the Action entry point.
+/pr-qa-artifacts

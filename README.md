@@ -48,8 +48,8 @@ On each run the Action:
 
 1. Finds the successful GitHub Deployment for the PR head commit and waits up to five minutes for its URL. Vercel's GitHub integration creates these. Pass `base_url` if your host does not.
 2. Adds any static Next.js routes the PR changed to your `paths`.
-3. Loads each path, runs each journey, and collects runtime failures and full-page screenshots.
-4. Creates or updates a single PR comment, and uploads the screenshots, `summary.json`, and an HTML gallery as a workflow artifact.
+3. Loads each path, three at a time by default and each in a clean browser context, then runs each journey in order. Collects runtime failures and full-page screenshots.
+4. Creates or updates a single PR comment, whichever kind of token `github_token` is, and uploads the screenshots, `summary.json`, and an HTML gallery as a workflow artifact.
 
 It starts in reporting mode. Set `fail_on_issues: true` once the signal is clean enough to gate merges.
 
@@ -88,6 +88,7 @@ Base URL: `http://127.0.0.1:4173`
 | `auto_paths` | `true` | Add static Next.js routes changed by the PR |
 | `viewport` | `1280x720` | `WIDTHxHEIGHT` |
 | `wait_after_load_ms` | `750` | Settle time before checks and the screenshot, max 10000 |
+| `concurrency` | `3` | Routes loaded at once, 1 to 8. Journeys always run one at a time |
 | `ignore_console_patterns` | | Newline-separated regexes for console errors you expect |
 | `fail_on_issues` | `false` | Fail the check when issues are found. The report is still posted |
 | `artifact_name` | `pr-qa-copilot` | |
@@ -151,7 +152,7 @@ The value is masked in logs and the bypass headers are attached only to requests
 
 ### Pixel diffs
 
-Commit baseline PNGs to `.pr-qa-baseline/<stem>.png` (`/` maps to `home.png`, `/pricing` to `pricing.png`) and the Action writes a diff image and a mismatch percentage per route. This is the rough part of the project: images are cropped to their common size before comparison, there are no ignore regions, and a diff is reported without counting as an issue. It needs a `license_key`, which I issue during a paid pilot. There is no self-serve checkout.
+Commit baseline PNGs to `.pr-qa-baseline/<stem>.png` (`/` maps to `home.png`, `/pricing` to `pricing.png`) and the Action writes a diff image and a mismatch percentage per route. This is the rough part of the project: images are cropped to their common size before comparison, there are no ignore regions, and a diff is reported without counting as an issue. It needs a `license_key`, which I issue during a paid pilot. There is no self-serve checkout. Without a key the comment says diffs are off. With a key the license server rejects, or a license server that cannot answer, the run logs one warning saying which of the two it was and carries on without diffs.
 
 ## MCP server
 
@@ -200,7 +201,7 @@ Requires Node 20 or newer.
 | `get_qa_report` | Re-reads a finished run, the latest by default. `failures_only: true` returns just the failing routes and journeys. | read-only |
 | `get_pr_qa_report` | Reads the report the Action posted on a pull request, given `repo` and `pr_number`. | read-only, open world |
 
-`run_qa` takes `base_url` (required), `paths`, `journeys` (inline, same format as the journey file), `journey_file`, `viewport`, `wait_after_load_ms`, `ignore_console_patterns`, and `timeout_seconds` (default 300). All three tools declare an output schema and return `structuredContent`. Failing screenshots are also attached as `resource_link` items.
+`run_qa` takes `base_url` (required), `paths`, `journeys` (inline, same format as the journey file), `journey_file`, `viewport`, `wait_after_load_ms`, `concurrency` (default 3), `ignore_console_patterns`, and `timeout_seconds` (default 300). All three tools declare an output schema and return `structuredContent`. Failing screenshots are also attached as `resource_link` items.
 
 `run_qa` is annotated destructive. It only writes screenshots locally, but journeys click and submit forms on whatever you point them at, and I would rather a client ask first than have me promise your checkout button is harmless.
 
@@ -270,33 +271,45 @@ That is the `get_qa_report` output with `failures_only: true`, reformatted to fi
 
 ```
 src/qa.js            the engine: Chromium, runtime issue collection, journeys, screenshots
+src/pool.js          the bounded worker pool routes run through
 src/lib.js           input parsing, journey validation, route inference, markdown
 src/preview.js       GitHub Deployment discovery
-src/pr-comment.js    the PR comment as a format: marker, embedded summary, reader
-src/run.js           GitHub Action entry point
+src/pr-comment.js    the PR comment as a format: marker, upsert, embedded summary, reader
+src/report.js        the report shape shared by the MCP tools and the PR comment
+src/license.js       asks the license server whether pixel diffs are on
+src/run.js           the GitHub Action
 src/mcp/server.js    MCP tools
+src/types.d.ts       shared types
 bin/                 MCP stdio entry point
+scripts/run.js       Action entry point
 licensing/           the product site and license endpoint (Next.js, deployed separately)
 ```
 
 `src/run.js` and `src/mcp/server.js` are both adapters over `runQA` in `src/qa.js`.
 
+The source is CommonJS JavaScript with JSDoc types, checked by `tsc` under `strict`. There is no build step: the Action runs the files in `src/` as they are in the tag you pin. Moving to TypeScript would mean committing a `dist/` or compiling on every consumer's run, and JSDoc gets the same checker without either.
+
 ## Development
 
 ```bash
 npm ci
+npm run lint                      # ESLint, zero warnings allowed
+npm run typecheck                 # tsc --checkJs, strict
 npm test                          # unit tests, no browser
 npx playwright install chromium
 npm run test:integration          # real Chromium against tests/fixtures/site.js, plus the MCP server over stdio
 npm run mcp:smoke                 # print a real MCP session
+npm run bench                     # time the fixture site at several route concurrencies
 ```
+
+`licensing/` is its own package: `cd licensing && npm ci && npm run lint && npm test`.
 
 ## Limitations
 
 - Chromium only, one viewport per run.
 - Route inference understands Next.js `app/` and `pages/` and skips dynamic segments.
-- Routes run one after another in one page.
-- The Action installs its dependencies and Chromium on every run. In this repository's self-demo the whole step takes about 30 seconds.
+- Routes load three at a time by default. Journeys run one at a time, because they sign in and submit forms and two at once could trip over each other's server-side state.
+- The Action installs its dependencies and the Chromium headless shell on every run. In this repository's self-demo the whole step takes 30 to 45 seconds, and 10 to 17 of those are `apt` installing Chromium's system libraries. I tried caching the browser download and it saved under a second, so there is no cache.
 - Journey steps are deliberately small. There are no conditionals, loops, or file uploads. If you need those you want Playwright Test, and this can sit next to it.
 
 ## Paid pilots

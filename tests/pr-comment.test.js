@@ -3,12 +3,14 @@ const assert = require('node:assert/strict');
 
 const {
   COMMENT_MARKER,
+  upsertComment,
   embedSummary,
   extractSummary,
   parseVerdict,
   fetchPrReport,
 } = require('../src/pr-comment');
 
+/** @type {import('../src/types').StoredSummary} */
 const summary = {
   baseUrl: 'https://app-git-feat--x.vercel.app',
   passed: false,
@@ -18,6 +20,7 @@ const summary = {
       path: '/',
       url: 'https://app-git-feat--x.vercel.app/',
       status: 'RUNTIME_ISSUES',
+      mismatch: null,
       issues: [{ type: 'console', severity: 'error', message: 'a --> b <!-- c' }],
       screenshot: true,
     },
@@ -33,22 +36,28 @@ const summary = {
       stepCount: 3,
       failedStep: { number: 2, action: 'click', selector: 'button' },
       error: 'locator.click: Timeout 10000ms exceeded.',
+      screenshot: true,
       screenshotFile: 'journeys/01-Sign_in.png',
     },
   ],
 };
 
+/**
+ * @param {number} status
+ * @param {unknown} body
+ */
 function jsonResponse(status, body) {
-  return { ok: status >= 200 && status < 300, status, json: async () => body };
+  return new Response(JSON.stringify(body), { status });
 }
 
 test('embedded summaries survive a round trip and cannot close the HTML comment early', () => {
   const body = embedSummary('## PR QA Copilot', summary);
   const hidden = body.slice('## PR QA Copilot'.length);
-  assert.equal(hidden.match(/-->/g).length, 1);
+  assert.equal(hidden.match(/-->/g)?.length, 1);
   assert.doesNotMatch(hidden.replace(/^\s*<!--/, '').replace(/-->$/, ''), /--|[<>]/);
 
   const parsed = extractSummary(body);
+  assert.ok(parsed);
   assert.equal(parsed.passed, false);
   assert.equal(parsed.issueCount, 2);
   assert.equal(parsed.routes[0].issues[0].message, 'a --> b <!-- c');
@@ -57,13 +66,20 @@ test('embedded summaries survive a round trip and cannot close the HTML comment 
 });
 
 test('embedSummary leaves the body alone when the summary would not fit', () => {
+  /** @type {import('../src/types').StoredSummary} */
   const huge = {
     ...summary,
     results: Array.from({ length: 400 }, (_, index) => ({
       path: `/route-${index}`,
       url: `https://example.com/route-${index}`,
       status: 'RUNTIME_ISSUES',
-      issues: Array.from({ length: 10 }, () => ({ type: 'console', message: 'x'.repeat(300) })),
+      mismatch: null,
+      screenshot: true,
+      issues: Array.from({ length: 10 }, () => ({
+        type: /** @type {const} */ ('console'),
+        severity: /** @type {const} */ ('error'),
+        message: 'x'.repeat(300),
+      })),
     })),
   };
   assert.equal(embedSummary('body', huge), 'body');
@@ -117,7 +133,7 @@ test('fetchPrReport returns the newest marked comment with structured detail', a
   assert.equal(report.commentUrl, 'https://github.com/c/2');
   assert.equal(report.detail, 'structured');
   assert.equal(report.passed, false);
-  assert.equal(report.journeys[0].failedStep.number, 2);
+  assert.equal(report.journeys?.[0].failedStep?.number, 2);
   assert.equal(report.markdown, '**2 QA issues detected.**');
 });
 
@@ -127,7 +143,7 @@ test('fetchPrReport degrades to the verdict for older comments and sends no auth
     repo: 'acme/app',
     prNumber: 7,
     fetchImpl: async (_url, init) => {
-      headers = init.headers;
+      headers = init?.headers;
       return jsonResponse(200, [
         {
           body: `${COMMENT_MARKER}\n**No QA issues detected.**\nBase URL: \`https://p.example\``,
@@ -138,6 +154,7 @@ test('fetchPrReport degrades to the verdict for older comments and sends no auth
     },
   });
 
+  assert.ok(headers);
   assert.equal('authorization' in headers, false);
   assert.equal(report.detail, 'verdict-only');
   assert.equal(report.passed, true);
@@ -161,4 +178,99 @@ test('fetchPrReport reports a missing comment and explains GitHub failures', asy
     fetchPrReport({ repo: 'acme/app', prNumber: 7, token: 't', fetchImpl: async () => jsonResponse(403, {}) }),
     /rate limit/,
   );
+});
+
+/**
+ * A stand-in for the comments API.
+ *
+ * @param {import('../src/types').IssueComment[]} existing
+ * @param {{ uneditable?: number[] }} [options] comment ids whose update is refused with 403
+ */
+function fakeComments(existing, { uneditable = [] } = {}) {
+  /** @type {[string, unknown][]} */
+  const calls = [];
+  /** @type {import('../src/types').CommentsClient} */
+  const client = {
+    list: async ({ issue_number }) => {
+      calls.push(['list', issue_number]);
+      return existing;
+    },
+    update: async ({ comment_id }) => {
+      calls.push(['update', comment_id]);
+      if (uneditable.includes(comment_id)) {
+        throw Object.assign(new Error('Resource not accessible'), { status: 403 });
+      }
+    },
+    create: async ({ body }) => {
+      calls.push(['create', body.split('\n')[0]]);
+      return { data: { id: 999 } };
+    },
+  };
+  return { client, calls };
+}
+
+const target = { owner: 'acme', repo: 'app', prNumber: 7, body: 'report' };
+
+test('upsertComment creates the comment when the pull request has none', async () => {
+  const comments = fakeComments([{ id: 1, body: 'LGTM', user: { type: 'User' } }]);
+  assert.deepEqual(await upsertComment({ comments: comments.client, ...target }), { mode: 'created', commentId: 999 });
+  assert.deepEqual(comments.calls, [['list', 7], ['create', COMMENT_MARKER]]);
+});
+
+test('upsertComment updates its comment whoever the token belongs to', async () => {
+  // The bug: only author type "Bot" matched, so a personal access token (type
+  // "User") never found its own comment and posted a new one on every run.
+  for (const type of ['Bot', 'User', 'Organization']) {
+    const comments = fakeComments([
+      { id: 1, body: 'LGTM', user: { type: 'User' } },
+      { id: 2, body: `${COMMENT_MARKER}\n## PR QA Copilot`, user: { type } },
+    ]);
+    assert.deepEqual(await upsertComment({ comments: comments.client, ...target }), { mode: 'updated', commentId: 2 });
+    assert.deepEqual(comments.calls, [['list', 7], ['update', 2]], `author type ${type}`);
+  }
+});
+
+test('upsertComment recognises comments written by every earlier release', async () => {
+  // v0.1.0 through v0.5.2 wrote the marker, a newline, then the heading, with
+  // no embedded summary.
+  const comments = fakeComments([
+    { id: 5, body: '<!-- pr-qa-copilot -->\n## PR QA Copilot\n\n**No QA issues detected.**', user: { type: 'Bot' } },
+  ]);
+  assert.equal((await upsertComment({ comments: comments.client, ...target })).mode, 'updated');
+});
+
+test('upsertComment updates the newest report when earlier runs left duplicates', async () => {
+  const comments = fakeComments([
+    { id: 2, body: `${COMMENT_MARKER}\nfirst`, user: { type: 'Bot' } },
+    { id: 3, body: `${COMMENT_MARKER}\nsecond`, user: { type: 'User' } },
+    { id: 4, body: `${COMMENT_MARKER}\nthird`, user: { type: 'User' } },
+  ]);
+  assert.deepEqual(await upsertComment({ comments: comments.client, ...target }), { mode: 'updated', commentId: 4 });
+});
+
+test('upsertComment ignores a comment that only quotes the marker', async () => {
+  const comments = fakeComments([
+    { id: 2, body: `Why does the bot comment start with \`${COMMENT_MARKER}\`?`, user: { type: 'User' } },
+  ]);
+  assert.equal((await upsertComment({ comments: comments.client, ...target })).mode, 'created');
+});
+
+test('upsertComment falls back when the token may not edit the comment it found', async () => {
+  const older = { id: 2, body: `${COMMENT_MARKER}\nours`, user: { type: 'Bot' } };
+  const newer = { id: 3, body: `${COMMENT_MARKER}\nsomeone else's token`, user: { type: 'User' } };
+
+  const one = fakeComments([older, newer], { uneditable: [3] });
+  assert.deepEqual(await upsertComment({ comments: one.client, ...target }), { mode: 'updated', commentId: 2 });
+  assert.deepEqual(one.calls, [['list', 7], ['update', 3], ['update', 2]]);
+
+  const none = fakeComments([older, newer], { uneditable: [2, 3] });
+  assert.deepEqual(await upsertComment({ comments: none.client, ...target }), { mode: 'created', commentId: 999 });
+});
+
+test('upsertComment does not hide failures that are not about permissions', async () => {
+  const comments = fakeComments([{ id: 2, body: `${COMMENT_MARKER}\nours`, user: { type: 'Bot' } }]);
+  comments.client.update = async () => {
+    throw Object.assign(new Error('Server Error'), { status: 500 });
+  };
+  await assert.rejects(upsertComment({ comments: comments.client, ...target }), /Server Error/);
 });

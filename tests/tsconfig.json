@@ -1,0 +1,10 @@
+{
+  // Tests are checked against the real signatures in src/ with every strict
+  // flag but one: fakes and recorders written inline in a test may leave their
+  // parameters untyped.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "noImplicitAny": false
+  },
+  "include": ["."]
+}

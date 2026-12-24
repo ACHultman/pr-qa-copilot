@@ -11,6 +11,7 @@ const { Client } = require('@modelcontextprotocol/client');
 const { StdioClientTransport, getDefaultEnvironment } = require('@modelcontextprotocol/client/stdio');
 
 const { startFixtureSite } = require('../fixtures/site');
+const { structured } = require('../helpers');
 
 const serverPath = path.join(__dirname, '..', '..', 'bin', 'pr-qa-copilot-mcp.js');
 
@@ -56,8 +57,7 @@ test('run_qa and get_qa_report work end to end over stdio', async (t) => {
     { onprogress: (update) => updates.push(update.progress), timeout: 120_000 },
   );
 
-  assert.notEqual(run.isError, true, JSON.stringify(run.content));
-  const report = run.structuredContent;
+  const report = structured(run);
   assert.equal(report.passed, false);
   assert.equal(report.issueCount, 3);
   assert.deepEqual(report.routes.map((route) => route.status), ['PASSED', 'RUNTIME_ISSUES']);
@@ -67,8 +67,8 @@ test('run_qa and get_qa_report work end to end over stdio', async (t) => {
   assert.deepEqual(updates, [1, 2, 3]);
 
   const failures = await client.callTool({ name: 'get_qa_report', arguments: { failures_only: true } });
-  assert.equal(failures.structuredContent.runId, report.runId);
-  assert.deepEqual(failures.structuredContent.routes.map((route) => route.path), ['/broken']);
-  assert.deepEqual(failures.structuredContent.journeys, []);
+  assert.equal(structured(failures).runId, report.runId);
+  assert.deepEqual(structured(failures).routes.map((route) => route.path), ['/broken']);
+  assert.deepEqual(structured(failures).journeys, []);
   assert.equal(failures.content.filter((item) => item.type === 'resource_link').length, 1);
 });

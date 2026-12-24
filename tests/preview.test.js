@@ -8,6 +8,12 @@ const {
   discoverPreviewUrl,
 } = require('../src/preview');
 
+/**
+ * @param {object} state
+ * @param {import('../src/types').Deployment[]} [state.deployments]
+ * @param {Record<number, import('../src/types').DeploymentStatus[]>} [state.statuses] by deployment id
+ * @returns {import('../src/types').DeploymentsClient}
+ */
 function fakeOctokit({ deployments = [], statuses = {} }) {
   return {
     rest: {
@@ -81,6 +87,7 @@ test('findSuccessfulDeployment prefers a transient preview over production', asy
     sha: 'abc123',
   });
 
+  assert.ok(result);
   assert.equal(result.url, 'https://feature-20.example.com');
   assert.equal(result.deployment.id, 20);
 });

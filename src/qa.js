@@ -5,35 +5,78 @@
  */
 
 const path = require('path');
-const fs = require('fs');
 const fsp = require('fs/promises');
 const pixelmatch = require('pixelmatch');
 const { PNG } = require('pngjs');
 
 const { safeFileStem, parseJourneyConfig, resolveJourneyValue } = require('./lib');
+const { mapPool } = require('./pool');
 const { renderGalleryHtml } = require('./gallery');
 const { attachScopedRequestHeaders, assertNoVercelProtectionRedirect } = require('./request-headers');
 
-async function ensureDir(dir) {
-  await fsp.mkdir(dir, { recursive: true });
+/**
+ * @typedef {import('playwright').Browser} Browser
+ * @typedef {import('playwright').Page} Page
+ * @typedef {import('./types').Issue} Issue
+ * @typedef {import('./types').Journey} Journey
+ * @typedef {import('./types').JourneyStep} JourneyStep
+ * @typedef {import('./types').JourneyResult} JourneyResult
+ * @typedef {import('./types').RouteResult} RouteResult
+ * @typedef {import('./types').Environment} Environment
+ * @typedef {import('./types').QAOptions} QAOptions
+ * @typedef {import('./types').QARun} QARun
+ */
+
+/**
+ * Routes loaded at once unless the caller says otherwise. Each one is a
+ * separate browser context in the same Chromium, so the cost is memory and
+ * load on the preview rather than CPU. Three finishes eight routes in about
+ * 40% of the serial time (see scripts/bench.js) and is still gentle on a
+ * hobby-tier preview.
+ */
+const DEFAULT_CONCURRENCY = 3;
+const MAX_CONCURRENCY = 8;
+
+const NAVIGATION_TIMEOUT_MS = 45_000;
+const NETWORK_IDLE_TIMEOUT_MS = 8_000;
+const DEFAULT_STEP_TIMEOUT_MS = 10_000;
+const MAX_MESSAGE_CHARS = 500;
+
+/**
+ * @param {unknown} value a number or numeric string; anything else means the default
+ */
+function clampConcurrency(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return DEFAULT_CONCURRENCY;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return DEFAULT_CONCURRENCY;
+  return Math.max(1, Math.min(MAX_CONCURRENCY, Math.floor(parsed)));
 }
 
+/** @param {string} filePath */
+async function fileExists(filePath) {
+  return fsp.access(filePath).then(
+    () => true,
+    () => false,
+  );
+}
+
+/** @param {string} filePath */
 async function readPng(filePath) {
-  const buf = await fsp.readFile(filePath);
-  return PNG.sync.read(buf);
+  return PNG.sync.read(await fsp.readFile(filePath));
 }
 
+/**
+ * @param {string} filePath
+ * @param {PNG} png
+ */
 async function writePng(filePath, png) {
-  const buf = PNG.sync.write(png);
-  await fsp.writeFile(filePath, buf);
+  await fsp.writeFile(filePath, PNG.sync.write(png));
 }
 
-function buildRunUrl(owner, repo) {
-  const runId = process.env.GITHUB_RUN_ID;
-  if (!runId) return null;
-  return `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
-}
-
+/**
+ * @param {string} value
+ * @param {readonly string[]} patterns each tried as a case-insensitive regex, then as plain text
+ */
 function matchesPattern(value, patterns) {
   return patterns.some((pattern) => {
     try {
@@ -44,6 +87,10 @@ function matchesPattern(value, patterns) {
   });
 }
 
+/**
+ * @param {string} candidate
+ * @param {string} baseUrl
+ */
 function sameOrigin(candidate, baseUrl) {
   try {
     return new URL(candidate).origin === new URL(baseUrl).origin;
@@ -51,19 +98,37 @@ function sameOrigin(candidate, baseUrl) {
     return false;
   }
 }
+
 // Playwright colours its call logs for terminals. The message ends up in a PR
 // comment and in JSON, so the escape codes go.
+// eslint-disable-next-line no-control-regex -- matching the escape character is the point
 const ANSI = /\u001b\[[0-9;]*m/g;
 
+/** @param {unknown} error */
 function safeErrorMessage(error) {
   return (error instanceof Error ? error.message : String(error))
     .replace(ANSI, '')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 500);
+    .slice(0, MAX_MESSAGE_CHARS);
 }
 
+const REPORTED_RESOURCE_TYPES = ['document', 'fetch', 'xhr'];
+
+/**
+ * Records console errors, uncaught exceptions, and failed same-origin
+ * document and API requests into `issues` until the returned function is
+ * called.
+ *
+ * @param {object} options
+ * @param {Page} options.page
+ * @param {Issue[]} options.issues appended to in place
+ * @param {string} options.baseUrl
+ * @param {readonly string[]} options.ignoreConsolePatterns
+ * @returns {() => void} detaches the listeners
+ */
 function attachRuntimeIssueCollector({ page, issues, baseUrl, ignoreConsolePatterns }) {
+  /** @param {import('playwright').ConsoleMessage} message */
   const onConsole = (message) => {
     if (message.type() !== 'error') return;
     const text = message.text();
@@ -73,40 +138,34 @@ function attachRuntimeIssueCollector({ page, issues, baseUrl, ignoreConsolePatte
       return;
     }
     if (!matchesPattern(text, ignoreConsolePatterns)) {
-      issues.push({ type: 'console', severity: 'error', message: text.slice(0, 500) });
+      issues.push({ type: 'console', severity: 'error', message: text.slice(0, MAX_MESSAGE_CHARS) });
     }
   };
+  /** @param {Error} error */
   const onPageError = (error) => {
-    issues.push({
-      type: 'page',
-      severity: 'error',
-      message: safeErrorMessage(error),
-    });
+    issues.push({ type: 'page', severity: 'error', message: safeErrorMessage(error) });
   };
+  /** @param {import('playwright').Response} response */
   const onResponse = (response) => {
-    const request = response.request();
-    const resourceType = request.resourceType();
     if (
       response.status() >= 400 &&
-      ['document', 'fetch', 'xhr'].includes(resourceType) &&
+      REPORTED_RESOURCE_TYPES.includes(response.request().resourceType()) &&
       sameOrigin(response.url(), baseUrl)
     ) {
       issues.push({
         type: 'http',
         severity: 'error',
-        message: `${response.status()} ${response.url()}`.slice(0, 500),
+        message: `${response.status()} ${response.url()}`.slice(0, MAX_MESSAGE_CHARS),
       });
     }
   };
+  /** @param {import('playwright').Request} request */
   const onRequestFailed = (request) => {
-    if (
-      ['document', 'fetch', 'xhr'].includes(request.resourceType()) &&
-      sameOrigin(request.url(), baseUrl)
-    ) {
+    if (REPORTED_RESOURCE_TYPES.includes(request.resourceType()) && sameOrigin(request.url(), baseUrl)) {
       issues.push({
         type: 'network',
         severity: 'error',
-        message: `${request.failure()?.errorText || 'request failed'} ${request.url()}`.slice(0, 500),
+        message: `${request.failure()?.errorText || 'request failed'} ${request.url()}`.slice(0, MAX_MESSAGE_CHARS),
       });
     }
   };
@@ -124,6 +183,15 @@ function attachRuntimeIssueCollector({ page, issues, baseUrl, ignoreConsolePatte
   };
 }
 
+/**
+ * Reads and validates a journey file, refusing paths that leave `workspace`.
+ *
+ * @param {object} options
+ * @param {string} options.workspace
+ * @param {string} options.journeyFile relative to workspace; empty means no journeys
+ * @param {string} [options.rootLabel] how the workspace is named in the error message
+ * @returns {Promise<Journey[]>}
+ */
 async function loadJourneys({ workspace, journeyFile, rootLabel = 'GITHUB_WORKSPACE' }) {
   if (!journeyFile) return [];
   const resolved = path.resolve(workspace, journeyFile);
@@ -136,18 +204,44 @@ async function loadJourneys({ workspace, journeyFile, rootLabel = 'GITHUB_WORKSP
   try {
     raw = await fsp.readFile(resolved, 'utf8');
   } catch (error) {
-    if (error?.code === 'ENOENT') {
-      throw new Error(`Journey file not found: ${journeyFile}`);
+    if (isNodeError(error) && error.code === 'ENOENT') {
+      throw new Error(`Journey file not found: ${journeyFile}`, { cause: error });
     }
     throw error;
   }
   return parseJourneyConfig(raw);
 }
 
+/**
+ * @param {unknown} error
+ * @returns {error is NodeJS.ErrnoException}
+ */
+function isNodeError(error) {
+  return error instanceof Error && 'code' in error;
+}
+
+/**
+ * parseJourneyConfig guarantees the selector and value each action needs, but
+ * the step type cannot say which action has which, so this states it once.
+ *
+ * @param {JourneyStep} step
+ * @param {'selector' | 'value'} field
+ */
+function required(step, field) {
+  const value = step[field];
+  if (value === undefined) throw new Error(`Journey action ${step.action} needs a ${field}.`);
+  return value;
+}
+
+/**
+ * @param {Pick<Page, 'locator' | 'waitForURL'>} page
+ * @param {JourneyStep} step
+ * @param {Environment} [environment]
+ */
 async function runJourneyStep(page, step, environment = process.env) {
-  const value = () => resolveJourneyValue(step.value, environment);
-  const timeout = step.timeoutMs || 10_000;
-  const locator = () => page.locator(step.selector).first();
+  const value = () => resolveJourneyValue(required(step, 'value'), environment);
+  const timeout = step.timeoutMs || DEFAULT_STEP_TIMEOUT_MS;
+  const locator = () => page.locator(required(step, 'selector')).first();
 
   switch (step.action) {
     case 'click':
@@ -169,30 +263,30 @@ async function runJourneyStep(page, step, environment = process.env) {
       await locator().waitFor({ state: 'visible', timeout });
       return;
     case 'expectText': {
-      const expected = value();
+      const selector = required(step, 'selector');
       try {
-        await page
-          .locator(step.selector)
-          .filter({ hasText: expected })
-          .first()
-          .waitFor({ state: 'visible', timeout });
-      } catch {
-        throw new Error(`Expected text was not found in selector "${step.selector}".`);
+        await page.locator(selector).filter({ hasText: value() }).first().waitFor({ state: 'visible', timeout });
+      } catch (error) {
+        throw new Error(`Expected text was not found in selector "${selector}".`, { cause: error });
       }
       return;
     }
     case 'expectUrl': {
       const expected = value();
-      await page.waitForURL(
-        (url) => `${url.pathname}${url.search}${url.hash}` === expected,
-        { timeout },
-      );
+      await page.waitForURL((url) => `${url.pathname}${url.search}${url.hash}` === expected, { timeout });
       return;
     }
     default:
-      throw new Error(`Unsupported journey action: ${step.action}`);
+      // Unreachable for a parsed journey; here for callers that skipped parsing.
+      throw new Error(`Unsupported journey action: ${/** @type {JourneyStep} */ (step).action}`);
   }
 }
+
+/**
+ * @param {object} images
+ * @param {PNG} images.baseline
+ * @param {PNG} images.shot
+ */
 function compareToBaseline({ baseline, shot }) {
   const width = Math.min(baseline.width, shot.width);
   const height = Math.min(baseline.height, shot.height);
@@ -212,8 +306,13 @@ function compareToBaseline({ baseline, shot }) {
 /**
  * One issue per runtime problem, plus one for each route or journey that
  * errored outright. A visual diff alone is reported but not counted.
+ *
+ * @param {object} run
+ * @param {readonly Pick<RouteResult, 'issues' | 'status'>[]} [run.results]
+ * @param {readonly Pick<JourneyResult, 'issues' | 'status'>[]} [run.journeys]
  */
 function countIssues({ results = [], journeys = [] }) {
+  /** @param {readonly { issues?: readonly unknown[], status: string }[]} entries */
   const count = (entries) =>
     entries.reduce(
       (total, entry) => total + (entry.issues?.length || 0) + (entry.status === 'ERROR' ? 1 : 0),
@@ -223,17 +322,225 @@ function countIssues({ results = [], journeys = [] }) {
 }
 
 /**
- * @param {object} options
- * @param {string} options.baseUrl
- * @param {string[]} options.paths
- * @param {object[]} options.journeys parsed with parseJourneyConfig
- * @param {{width:number,height:number}} options.viewport
- * @param {string} options.outDir where screenshots, summary.json and index.html go
- * @param {string} [options.baselineDir] committed baseline PNGs, used when enableDiffs is set
- * @param {Record<string,string|undefined>} [options.journeyEnv] variables `${NAME}` placeholders may read
- * @param {AbortSignal} [options.signal] closes the browser and returns what finished
- * @param {(progress:{completed:number,total:number,label:string})=>void} [options.onProgress]
- * @param {() => Promise<import('playwright').Browser>} [options.launch]
+ * What every route and journey needs from the run it belongs to.
+ *
+ * @typedef {object} RunContext
+ * @property {Browser} browser
+ * @property {string} baseUrl
+ * @property {import('./types').Viewport} viewport
+ * @property {string} outDir
+ * @property {string | null} baselineDir
+ * @property {boolean} enableDiffs
+ * @property {number} waitAfterLoadMs
+ * @property {readonly string[]} ignoreConsolePatterns
+ * @property {Record<string, string>} requestHeaders
+ * @property {Environment} journeyEnv
+ * @property {() => boolean} aborted
+ */
+
+/**
+ * Opens a page in a browser context of its own, so cookies, storage and
+ * service workers from one route or journey never reach another.
+ *
+ * @param {RunContext} run
+ */
+async function openIsolatedPage(run) {
+  const context = await run.browser.newContext({ viewport: run.viewport });
+  try {
+    const page = await context.newPage();
+    await attachScopedRequestHeaders({ page, baseUrl: run.baseUrl, requestHeaders: run.requestHeaders });
+    return { page, close: () => context.close().catch(() => {}) };
+  } catch (error) {
+    await context.close().catch(() => {});
+    throw error;
+  }
+}
+
+/**
+ * @param {Page} page
+ * @param {string} url
+ * @param {RunContext} run
+ */
+async function loadAndSettle(page, url, run) {
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: NAVIGATION_TIMEOUT_MS });
+  // Pages that poll never go idle; that is not a failure.
+  await page.waitForLoadState('networkidle', { timeout: NETWORK_IDLE_TIMEOUT_MS }).catch(() => {});
+  assertNoVercelProtectionRedirect(page.url(), run.baseUrl);
+  await page.waitForTimeout(run.waitAfterLoadMs);
+}
+
+/**
+ * Loads one route and reports what went wrong on it.
+ *
+ * @param {RunContext} run
+ * @param {string} routePath
+ * @returns {Promise<RouteResult | undefined>} undefined when the run was aborted first
+ */
+async function checkRoute(run, routePath) {
+  const url = run.baseUrl.replace(/\/$/, '') + routePath;
+  const stem = safeFileStem(routePath);
+  const shotPath = path.join(run.outDir, 'screenshots', `${stem}.png`);
+  const baselinePath = run.baselineDir ? path.join(run.baselineDir, `${stem}.png`) : null;
+  /** @type {Issue[]} */
+  const issues = [];
+
+  let opened;
+  try {
+    opened = await openIsolatedPage(run);
+  } catch (error) {
+    // The abort handler closed the browser under us.
+    if (run.aborted()) return undefined;
+    throw error;
+  }
+  const { page, close } = opened;
+  const detach = attachRuntimeIssueCollector({
+    page,
+    issues,
+    baseUrl: run.baseUrl,
+    ignoreConsolePatterns: run.ignoreConsolePatterns,
+  });
+
+  try {
+    await loadAndSettle(page, url, run);
+    await page.screenshot({ path: shotPath, fullPage: true });
+
+    let mismatch = null;
+    if (run.enableDiffs && baselinePath && (await fileExists(baselinePath))) {
+      const compared = compareToBaseline({
+        baseline: await readPng(baselinePath),
+        shot: await readPng(shotPath),
+      });
+      mismatch = compared.mismatch;
+      await writePng(path.join(run.outDir, 'diffs', `${stem}.png`), compared.diff);
+    }
+
+    /** @type {RouteResult['status']} */
+    let status = 'PASSED';
+    if (issues.length) status = 'RUNTIME_ISSUES';
+    else if (mismatch !== null && mismatch > 0) status = 'VISUAL_DIFF';
+    return { path: routePath, url, status, mismatch, issues, screenshot: true };
+  } catch (error) {
+    if (run.aborted()) return undefined;
+    return {
+      path: routePath,
+      url,
+      status: 'ERROR',
+      mismatch: null,
+      issues,
+      screenshot: false,
+      error: safeErrorMessage(error),
+    };
+  } finally {
+    detach();
+    await close();
+  }
+}
+
+/**
+ * Runs one journey to its end or to its first failing step.
+ *
+ * @param {RunContext} run
+ * @param {Journey} journey
+ * @param {number} index position in the journey list, used in the screenshot name
+ * @returns {Promise<JourneyResult | undefined>} undefined when the run was aborted first
+ */
+async function runJourney(run, journey, index) {
+  const stem = `${String(index + 1).padStart(2, '0')}-${safeFileStem(journey.name)}`;
+  const screenshotFile = `journeys/${stem}.png`;
+  const screenshotPath = path.join(run.outDir, screenshotFile);
+  /** @type {Issue[]} */
+  const issues = [];
+  let stepsCompleted = 0;
+  let reachedSteps = false;
+
+  let opened;
+  try {
+    opened = await openIsolatedPage(run);
+  } catch (error) {
+    if (run.aborted()) return undefined;
+    throw error;
+  }
+  const { page, close } = opened;
+  const detach = attachRuntimeIssueCollector({
+    page,
+    issues,
+    baseUrl: run.baseUrl,
+    ignoreConsolePatterns: run.ignoreConsolePatterns,
+  });
+  const identity = { name: journey.name, startPath: journey.startPath };
+  const stepCount = journey.steps.length;
+
+  try {
+    await loadAndSettle(page, new URL(journey.startPath, run.baseUrl).toString(), run);
+    reachedSteps = true;
+
+    for (const step of journey.steps) {
+      await runJourneyStep(page, step, run.journeyEnv);
+      stepsCompleted += 1;
+    }
+
+    await page.waitForTimeout(run.waitAfterLoadMs);
+    await page.screenshot({ path: screenshotPath, fullPage: true });
+    return {
+      ...identity,
+      url: page.url(),
+      status: issues.length ? 'RUNTIME_ISSUES' : 'PASSED',
+      issues,
+      stepsCompleted,
+      stepCount,
+      screenshot: true,
+      screenshotFile,
+    };
+  } catch (error) {
+    if (run.aborted()) return undefined;
+    const screenshot = await page.screenshot({ path: screenshotPath, fullPage: true }).then(
+      () => true,
+      () => false,
+    );
+    // stepsCompleted is also the zero-based index of the step that threw.
+    // failedStep stays null when the start navigation itself failed.
+    const failed = reachedSteps ? journey.steps[stepsCompleted] : undefined;
+    return {
+      ...identity,
+      url: page.url(),
+      status: 'ERROR',
+      issues,
+      stepsCompleted,
+      stepCount,
+      failedStep: failed
+        ? {
+            number: stepsCompleted + 1,
+            action: failed.action,
+            ...(failed.selector ? { selector: failed.selector } : {}),
+          }
+        : null,
+      screenshot,
+      screenshotFile: screenshot ? screenshotFile : null,
+      error: safeErrorMessage(error),
+    };
+  } finally {
+    detach();
+    await close();
+  }
+}
+
+/** @returns {Promise<Browser>} */
+function launchChromium() {
+  // Required here, not at the top, so reading a report never loads Playwright.
+  return require('playwright').chromium.launch();
+}
+
+/**
+ * Loads every path, then runs every journey, and writes screenshots,
+ * summary.json and an HTML gallery to `outDir`.
+ *
+ * Routes are loaded `concurrency` at a time, each in a browser context of its
+ * own, and reported in the order they were given. Journeys run one at a time
+ * in the order given, because they act on the target (signing in, submitting
+ * forms) and two at once could trip over each other's server-side state.
+ *
+ * @param {QAOptions} options
+ * @returns {Promise<QARun>}
  */
 async function runQA({
   baseUrl,
@@ -247,25 +554,29 @@ async function runQA({
   ignoreConsolePatterns = [],
   requestHeaders = {},
   journeyEnv = process.env,
+  concurrency = DEFAULT_CONCURRENCY,
   signal,
   onProgress = () => {},
-  launch = () => require('playwright').chromium.launch(),
+  launch = launchChromium,
 }) {
-  const screenshotsDir = path.join(outDir, 'screenshots');
-  const diffsDir = path.join(outDir, 'diffs');
-  const journeysDir = path.join(outDir, 'journeys');
   const startedAt = new Date();
+  await Promise.all(
+    ['screenshots', 'diffs', 'journeys'].map((dir) => fsp.mkdir(path.join(outDir, dir), { recursive: true })),
+  );
 
-  await ensureDir(screenshotsDir);
-  await ensureDir(diffsDir);
-  await ensureDir(journeysDir);
-
-  const results = [];
+  /** @type {(RouteResult | undefined)[]} one slot per path; a route that never finished stays undefined */
+  let routeSlots = [];
+  /** @type {JourneyResult[]} */
   const journeyResults = [];
+  let completed = 0;
   const total = paths.length + journeys.length;
   const aborted = () => Boolean(signal?.aborted);
-  const report = (label) =>
-    onProgress({ completed: results.length + journeyResults.length, total, label });
+  /** @param {string} label */
+  const report = (label) => {
+    completed += 1;
+    onProgress({ completed, total, label });
+  };
+  const finishedRoutes = () => routeSlots.filter((result) => result !== undefined);
 
   signal?.throwIfAborted();
   const browser = await launch();
@@ -276,145 +587,38 @@ async function runQA({
   };
   signal?.addEventListener('abort', onAbort, { once: true });
 
+  /** @type {RunContext} */
+  const run = {
+    browser,
+    baseUrl,
+    viewport,
+    outDir,
+    baselineDir,
+    enableDiffs,
+    waitAfterLoadMs,
+    ignoreConsolePatterns,
+    requestHeaders,
+    journeyEnv,
+    aborted,
+  };
+
   try {
-    if (aborted()) return await finish();
-    const page = await browser.newPage({ viewport });
-    await attachScopedRequestHeaders({ page, baseUrl, requestHeaders });
-
-    for (const p of paths) {
-      if (aborted()) break;
-      const url = baseUrl.replace(/\/$/, '') + p;
-      const stem = safeFileStem(p);
-      const shotPath = path.join(screenshotsDir, `${stem}.png`);
-      const diffPath = path.join(diffsDir, `${stem}.png`);
-      const baselinePath = baselineDir ? path.join(baselineDir, `${stem}.png`) : null;
-
-      const issues = [];
-      const detachRuntimeIssues = attachRuntimeIssueCollector({
-        page,
-        issues,
-        baseUrl,
-        ignoreConsolePatterns,
-      });
-
-      try {
-        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-        await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {});
-        assertNoVercelProtectionRedirect(page.url(), baseUrl);
-        await page.waitForTimeout(waitAfterLoadMs);
-        await page.screenshot({ path: shotPath, fullPage: true });
-
-        let mismatch = null;
-        if (enableDiffs && baselinePath && fs.existsSync(baselinePath)) {
-          const compared = compareToBaseline({
-            baseline: await readPng(baselinePath),
-            shot: await readPng(shotPath),
-          });
-          mismatch = compared.mismatch;
-          await writePng(diffPath, compared.diff);
-        }
-
-        const status = issues.length
-          ? 'RUNTIME_ISSUES'
-          : typeof mismatch === 'number' && mismatch > 0
-            ? 'VISUAL_DIFF'
-            : 'PASSED';
-        results.push({ path: p, url, status, mismatch, issues, screenshot: true });
-      } catch (e) {
-        if (aborted()) break;
-        results.push({
-          path: p,
-          url,
-          status: 'ERROR',
-          mismatch: null,
-          issues,
-          screenshot: false,
-          error: safeErrorMessage(e),
-        });
-      } finally {
-        detachRuntimeIssues();
-      }
-      report(p);
-    }
+    routeSlots = await mapPool(
+      paths,
+      clampConcurrency(concurrency),
+      async (routePath) => {
+        const result = await checkRoute(run, routePath);
+        if (result) report(routePath);
+        return result;
+      },
+      aborted,
+    );
 
     for (const [index, journey] of journeys.entries()) {
       if (aborted()) break;
-      const journeyPage = await browser.newPage({ viewport });
-      await attachScopedRequestHeaders({ page: journeyPage, baseUrl, requestHeaders });
-      const issues = [];
-      const stem = `${String(index + 1).padStart(2, '0')}-${safeFileStem(journey.name)}`;
-      const screenshotPath = path.join(journeysDir, `${stem}.png`);
-      let stepsCompleted = 0;
-      let reachedSteps = false;
-      let screenshot = false;
-      const detachRuntimeIssues = attachRuntimeIssueCollector({
-        page: journeyPage,
-        issues,
-        baseUrl,
-        ignoreConsolePatterns,
-      });
-
-      try {
-        const startUrl = new URL(journey.startPath, baseUrl).toString();
-        await journeyPage.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-        await journeyPage.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {});
-        assertNoVercelProtectionRedirect(journeyPage.url(), baseUrl);
-        await journeyPage.waitForTimeout(waitAfterLoadMs);
-        reachedSteps = true;
-
-        for (const step of journey.steps) {
-          await runJourneyStep(journeyPage, step, journeyEnv);
-          stepsCompleted += 1;
-        }
-
-        await journeyPage.waitForTimeout(waitAfterLoadMs);
-        await journeyPage.screenshot({ path: screenshotPath, fullPage: true });
-        screenshot = true;
-        journeyResults.push({
-          name: journey.name,
-          startPath: journey.startPath,
-          url: journeyPage.url(),
-          status: issues.length ? 'RUNTIME_ISSUES' : 'PASSED',
-          issues,
-          stepsCompleted,
-          stepCount: journey.steps.length,
-          screenshot,
-          screenshotFile: `journeys/${stem}.png`,
-        });
-      } catch (error) {
-        if (aborted()) break;
-        await journeyPage
-          .screenshot({ path: screenshotPath, fullPage: true })
-          .then(() => {
-            screenshot = true;
-          })
-          .catch(() => {});
-        // stepsCompleted is also the zero-based index of the step that threw.
-        // failedStep stays null when the start navigation itself failed.
-        const failed = reachedSteps ? journey.steps[stepsCompleted] : null;
-        journeyResults.push({
-          name: journey.name,
-          startPath: journey.startPath,
-          url: journeyPage.url(),
-          status: 'ERROR',
-          issues,
-          stepsCompleted,
-          stepCount: journey.steps.length,
-          failedStep: failed
-            ? {
-                number: stepsCompleted + 1,
-                action: failed.action,
-                ...(failed.selector ? { selector: failed.selector } : {}),
-              }
-            : null,
-          screenshot,
-          screenshotFile: screenshot ? `journeys/${stem}.png` : null,
-          error: safeErrorMessage(error),
-        });
-      } finally {
-        detachRuntimeIssues();
-        await journeyPage.close().catch(() => {});
-      }
+      const result = await runJourney(run, journey, index);
+      if (!result) break;
+      journeyResults.push(result);
       report(journey.name);
     }
 
@@ -430,7 +634,9 @@ async function runQA({
   }
 
   async function finish() {
+    const results = finishedRoutes();
     const issueCount = countIssues({ results, journeys: journeyResults });
+    /** @type {import('./types').Summary} */
     const summary = {
       baseUrl,
       viewport,
@@ -438,7 +644,7 @@ async function runQA({
       durationMs: Date.now() - startedAt.getTime(),
       passed: issueCount === 0 && !aborted(),
       issueCount,
-      ...(aborted() ? { aborted: true } : {}),
+      ...(aborted() ? { aborted: /** @type {const} */ (true) } : {}),
       results,
       journeys: journeyResults,
     };
@@ -455,9 +661,12 @@ async function runQA({
 }
 
 module.exports = {
+  DEFAULT_CONCURRENCY,
+  MAX_CONCURRENCY,
   runQA,
   runJourneyStep,
   loadJourneys,
   countIssues,
+  clampConcurrency,
   attachRuntimeIssueCollector,
 };

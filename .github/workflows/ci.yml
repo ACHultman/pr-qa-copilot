@@ -21,14 +21,38 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
       - name: Unit tests
         run: npm test
 
-      - name: Typecheck (light)
-        run: npm run typecheck
-
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install Chromium (headless shell, as the Action does)
+        run: npx playwright install --with-deps --only-shell chromium
 
       - name: Integration tests (real browser, MCP server over stdio)
         run: npm run test:integration
+
+  licensing:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: licensing
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test

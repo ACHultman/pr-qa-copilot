@@ -4,6 +4,7 @@
 
 const { safeFileStem } = require('./lib');
 
+/** @param {unknown} value */
 function escapeHtml(value) {
   return String(value)
     .replaceAll('&', '&amp;')
@@ -13,6 +14,12 @@ function escapeHtml(value) {
     .replaceAll("'", '&#039;');
 }
 
+/**
+ * @param {object} run
+ * @param {string} run.baseUrl
+ * @param {readonly import('./types').RouteResult[]} run.results
+ * @param {readonly import('./types').JourneyResult[]} run.journeyResults
+ */
 function renderGalleryHtml({ baseUrl, results, journeyResults }) {
   return `<!doctype html>
 <html>

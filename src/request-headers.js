@@ -2,6 +2,10 @@
  * Request-header helpers for protected preview environments.
  */
 
+/**
+ * @param {string} candidate
+ * @param {string} baseUrl
+ */
 function sameOrigin(candidate, baseUrl) {
   try {
     return new URL(candidate).origin === new URL(baseUrl).origin;
@@ -10,6 +14,10 @@ function sameOrigin(candidate, baseUrl) {
   }
 }
 
+/**
+ * @param {string | null | undefined} secret Vercel's Protection Bypass for Automation secret
+ * @returns {Record<string, string>} empty when there is no secret
+ */
 function buildVercelRequestHeaders(secret) {
   const normalized = String(secret || '').trim();
   if (!normalized) return {};
@@ -20,6 +28,22 @@ function buildVercelRequestHeaders(secret) {
   };
 }
 
+/**
+ * The one page method used here, so a test can pass a fake.
+ *
+ * @typedef {object} RoutablePage
+ * @property {(pattern: string, handler: (route: import('playwright').Route) => Promise<void>) => Promise<unknown>} route
+ */
+
+/**
+ * Adds `requestHeaders` to every request the page makes to `baseUrl`'s origin
+ * and to no other, so a bypass secret is never sent to a third party.
+ *
+ * @param {object} options
+ * @param {RoutablePage} options.page
+ * @param {string} options.baseUrl
+ * @param {Record<string, string> | null | undefined} options.requestHeaders
+ */
 async function attachScopedRequestHeaders({ page, baseUrl, requestHeaders }) {
   if (!requestHeaders || Object.keys(requestHeaders).length === 0) return;
 
@@ -39,6 +63,10 @@ async function attachScopedRequestHeaders({ page, baseUrl, requestHeaders }) {
   });
 }
 
+/**
+ * @param {string} candidate the URL the browser ended up on
+ * @param {string} baseUrl
+ */
 function isVercelProtectionRedirect(candidate, baseUrl) {
   try {
     const parsed = new URL(candidate);
@@ -52,6 +80,10 @@ function isVercelProtectionRedirect(candidate, baseUrl) {
   }
 }
 
+/**
+ * @param {string} candidate the URL the browser ended up on
+ * @param {string} baseUrl
+ */
 function assertNoVercelProtectionRedirect(candidate, baseUrl) {
   if (!isVercelProtectionRedirect(candidate, baseUrl)) return;
   throw new Error(

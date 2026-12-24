@@ -3,13 +3,15 @@ const assert = require('node:assert/strict');
 const os = require('os');
 const path = require('path');
 const fsp = require('fs/promises');
+const { setImmediate: nextTurn } = require('node:timers/promises');
 const { Client, InMemoryTransport } = require('@modelcontextprotocol/client');
 
 const { createServer, journeyEnvironment, newRunId } = require('../src/mcp/server');
+const { structured, textOf } = require('./helpers');
 
 // Stands in for the browser: records what the adapter asked for and writes the
 // summary.json the real engine would.
-function fakeEngine(summaryFor = () => ({})) {
+function fakeEngine(summaryFor = (_options) => ({})) {
   const calls = [];
   const runQA = async (options) => {
     calls.push(options);
@@ -50,7 +52,7 @@ async function connect(t, deps = {}) {
 
 const errorText = (result) => {
   assert.equal(result.isError, true);
-  return result.content[0].text;
+  return textOf(result);
 };
 
 test('the server lists three tools with schemas and honest annotations', async (t) => {
@@ -60,13 +62,13 @@ test('the server lists three tools with schemas and honest annotations', async (
 
   assert.deepEqual(Object.keys(byName).sort(), ['get_pr_qa_report', 'get_qa_report', 'run_qa']);
   assert.deepEqual(byName.run_qa.inputSchema.required, ['base_url']);
-  assert.equal(byName.run_qa.annotations.readOnlyHint, false);
-  assert.equal(byName.run_qa.annotations.destructiveHint, true);
-  assert.equal(byName.get_qa_report.annotations.readOnlyHint, true);
-  assert.equal(byName.get_pr_qa_report.annotations.readOnlyHint, true);
+  assert.equal(byName.run_qa.annotations?.readOnlyHint, false);
+  assert.equal(byName.run_qa.annotations?.destructiveHint, true);
+  assert.equal(byName.get_qa_report.annotations?.readOnlyHint, true);
+  assert.equal(byName.get_pr_qa_report.annotations?.readOnlyHint, true);
   for (const tool of tools) {
-    assert.equal(tool.outputSchema.type, 'object');
-    assert.ok(tool.description.length > 40);
+    assert.equal(tool.outputSchema?.type, 'object');
+    assert.ok(tool.description && tool.description.length > 40);
   }
 });
 
@@ -83,6 +85,7 @@ test('run_qa passes normalized options to the engine and returns a structured re
       base_url: 'http://localhost:3000/',
       paths: ['/', 'pricing'],
       viewport: '390x844',
+      concurrency: 2,
       journeys: [
         {
           name: 'Sign in',
@@ -98,18 +101,19 @@ test('run_qa passes normalized options to the engine and returns a structured re
   assert.equal(call.baseUrl, 'http://localhost:3000');
   assert.deepEqual(call.paths, ['/', '/pricing']);
   assert.deepEqual(call.viewport, { width: 390, height: 844 });
+  assert.equal(call.concurrency, 2);
   assert.equal(call.journeys[0].name, 'Sign in');
   assert.deepEqual(call.journeyEnv, { QA_EMAIL: 'qa@example.com' });
   assert.equal(call.requestHeaders['x-vercel-protection-bypass'], 'bypass');
   assert.ok(call.signal instanceof AbortSignal);
   assert.equal(path.dirname(call.outDir), runsDir);
 
-  const report = result.structuredContent;
+  const report = structured(result);
   assert.equal(report.passed, true);
   assert.equal(report.routes.length, 2);
   assert.equal(report.routes[1].screenshotFile, path.join(call.outDir, 'screenshots', 'pricing.png'));
   assert.equal(report.artifactDir, call.outDir);
-  assert.deepEqual(JSON.parse(result.content[0].text), report);
+  assert.deepEqual(JSON.parse(textOf(result)), report);
 });
 
 test('run_qa rejects bad input with a tool error and never starts the engine', async (t) => {
@@ -178,7 +182,7 @@ test('run_qa reports progress when the client asks for it', async (t) => {
   const engine = fakeEngine(async (options) => {
     options.onProgress({ completed: 1, total: 2, label: '/' });
     options.onProgress({ completed: 2, total: 2, label: '/pricing' });
-    await new Promise((resolve) => setImmediate(resolve));
+    await nextTurn();
   });
   const { client } = await connect(t, engine);
   const updates = [];
@@ -259,17 +263,17 @@ test('get_qa_report re-reads the latest run and can filter to failures with scre
   const { client } = await connect(t, engine);
 
   const run = await client.callTool({ name: 'run_qa', arguments: { base_url: 'http://x.test' } });
-  const { runId, artifactDir } = run.structuredContent;
+  const { runId, artifactDir } = structured(run);
 
   const full = await client.callTool({ name: 'get_qa_report', arguments: {} });
-  assert.equal(full.structuredContent.runId, runId);
-  assert.equal(full.structuredContent.routes.length, 2);
+  assert.equal(structured(full).runId, runId);
+  assert.equal(structured(full).routes.length, 2);
 
   const failures = await client.callTool({
     name: 'get_qa_report',
     arguments: { run_id: runId, failures_only: true },
   });
-  const report = failures.structuredContent;
+  const report = structured(failures);
   assert.deepEqual(report.routes.map((route) => route.path), ['/cart']);
   assert.equal(report.routes[0].issues[0].message, '500 /api/cart');
   assert.equal(report.journeys[0].failedStep.selector, '#pay');
@@ -315,9 +319,9 @@ test('get_pr_qa_report reads the PR comment through the injected fetch', async (
     arguments: { repo: 'acme/app', pr_number: 5 },
   });
   assert.equal(seen[0].auth, 'Bearer tok');
-  assert.equal(found.structuredContent.passed, false);
-  assert.equal(found.structuredContent.issueCount, 1);
-  assert.equal(found.structuredContent.detail, 'verdict-only');
+  assert.equal(structured(found).passed, false);
+  assert.equal(structured(found).issueCount, 1);
+  assert.equal(structured(found).detail, 'verdict-only');
 
   const missing = await client.callTool({
     name: 'get_pr_qa_report',
