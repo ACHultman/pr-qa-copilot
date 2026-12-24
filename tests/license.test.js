@@ -76,10 +76,11 @@ test('a server that cannot answer is "unavailable", not an invalid key', async (
 
   const said = describeLicense(unconfigured, SERVER);
   assert.equal(said.level, 'warning');
+  assert.ok(said.log);
   assert.equal(said.log.includes('\n'), false, 'one line');
   assert.match(said.log, /license\.example could not check license_key \(HTTP 500: Stripe not configured\)/);
   assert.match(said.log, /not with your key/);
-  assert.match(said.notice, /could not be reached/);
+  assert.match(said.notice, /license server failed to answer/);
 });
 
 test('a server that never answers is given up on', async () => {

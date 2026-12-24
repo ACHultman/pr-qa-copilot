@@ -99,7 +99,7 @@ function describeLicense(result, licenseServerUrl) {
         level: 'warning',
         log: `The license server at ${licenseServerUrl} could not check license_key (${result.reason}). Visual diffs are off for this run; runtime QA is unaffected. This is a problem with the server, not with your key.`,
         notice:
-          'Visual diffs are disabled because the license server could not be reached, so the `license_key` was not checked. Runtime QA and screenshots still ran.',
+          'Visual diffs are disabled because the license server failed to answer, so the `license_key` was not checked. Runtime QA and screenshots still ran.',
       };
   }
 }
