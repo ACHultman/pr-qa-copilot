@@ -53,25 +53,26 @@ On each run the Action:
 
 It starts in reporting mode. Set `fail_on_issues: true` once the signal is clean enough to gate merges.
 
-This is the comment from the pull request linked above:
+This is the QA part of the comment the Action left on [the pull request that added the MCP server](https://github.com/ACHultman/pr-qa-copilot/pull/29), where it tested a fixture site served on the runner:
 
 ```
 ## PR QA Copilot
 
 **No QA issues detected.**
 
-Base URL: `https://achultman-73iny39gp-agentic-79032932.vercel.app`
+### Runtime and visual QA
+
+Base URL: `http://127.0.0.1:4173`
 
 | Path | Result | Runtime issues | Visual change |
 |---|---:|---:|---:|
 | `/` | **PASSED** | None | None |
-| `/about` | **PASSED** | None | None |
-| `/blog` | **PASSED** | None | None |
-| `/workflow-automation-roi-calculator` | **PASSED** | None | None |
+
+### Critical journeys
 
 | Journey | Result | Steps | Runtime issues | Failure |
 |---|---:|---:|---:|---|
-| Homepage to about | **PASSED** | 3/3 | None | — |
+| Sign in and reach the account page | **PASSED** | 4/4 | None | None |
 ```
 
 ### Inputs
