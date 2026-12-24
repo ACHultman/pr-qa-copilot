@@ -30,8 +30,8 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install Chromium (headless shell, as the Action does)
+        run: npx playwright install --with-deps --only-shell chromium
 
       - name: Integration tests (real browser, MCP server over stdio)
         run: npm run test:integration

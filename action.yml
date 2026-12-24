@@ -112,12 +112,15 @@ runs:
         cd "${{ github.action_path }}"
         npm ci --omit=dev
 
-    - name: Install Playwright (Chromium)
+    - name: Install Playwright (Chromium headless shell)
       shell: bash
       run: |
         cd "${{ github.action_path }}"
-        # Avoid relying on npm bin-linking in production installs.
-        node "./node_modules/playwright/cli.js" install --with-deps chromium
+        # The engine only ever launches headless, which uses the headless
+        # shell, so the full Chrome for Testing build is not downloaded.
+        # cli.js is called directly to avoid relying on npm bin-linking in
+        # production installs.
+        node "./node_modules/playwright/cli.js" install --with-deps --only-shell chromium
 
     - name: Run PR QA Copilot
       id: qa
