@@ -20,7 +20,7 @@ const { McpServer } = require('@modelcontextprotocol/server');
 const { parseViewport, parseJourneyConfig } = require('../lib');
 const { normalizeHttpUrl } = require('../preview');
 const { buildVercelRequestHeaders } = require('../request-headers');
-const { runQA: defaultRunQA, loadJourneys } = require('../qa');
+const { runQA: defaultRunQA, loadJourneys, DEFAULT_CONCURRENCY, MAX_CONCURRENCY } = require('../qa');
 const { toReport, onlyFailures, isFailure } = require('../report');
 const { fetchPrReport } = require('../pr-comment');
 const { version } = require('../../package.json');
@@ -279,6 +279,15 @@ function createServer({
           .max(10000)
           .optional()
           .describe('Settle time after load before checks and the screenshot. Default 750.'),
+        concurrency: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_CONCURRENCY)
+          .optional()
+          .describe(
+            `How many paths to load at once, each in its own browser context. Default ${DEFAULT_CONCURRENCY}. Use 1 for a dev server that struggles under parallel requests. Journeys always run one at a time.`,
+          ),
         ignore_console_patterns: z
           .array(z.string().max(500))
           .max(50)
@@ -351,6 +360,7 @@ function createServer({
           viewport: parseViewport(args.viewport || '1280x720'),
           outDir,
           waitAfterLoadMs: args.wait_after_load_ms ?? 750,
+          concurrency: args.concurrency,
           ignoreConsolePatterns: args.ignore_console_patterns || [],
           requestHeaders: buildVercelRequestHeaders(env.VERCEL_AUTOMATION_BYPASS_SECRET),
           journeyEnv,

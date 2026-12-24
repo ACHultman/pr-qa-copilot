@@ -15,7 +15,8 @@
     "test:integration": "node --test \"tests/integration/*.test.js\"",
     "mcp": "node bin/pr-qa-copilot-mcp.js",
     "mcp:smoke": "node scripts/mcp-smoke.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "bench": "node scripts/bench.js"
   },
   "dependencies": {
     "@actions/core": "^3.0.1",

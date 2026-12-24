@@ -13,7 +13,7 @@ const {
 } = require('./lib');
 const { normalizeHttpUrl, parsePreviewWaitSeconds, discoverPreviewUrl } = require('./preview');
 const { buildVercelRequestHeaders } = require('./request-headers');
-const { runQA, runJourneyStep, loadJourneys } = require('./qa');
+const { runQA, runJourneyStep, loadJourneys, clampConcurrency } = require('./qa');
 const { COMMENT_MARKER, embedSummary, upsertComment } = require('./pr-comment');
 const { validateLicense, describeLicense } = require('./license');
 
@@ -146,6 +146,7 @@ async function main() {
     .split(/\r?\n/)
     .map((pattern) => pattern.trim())
     .filter(Boolean);
+  const concurrency = clampConcurrency(core.getInput('concurrency'));
   const failOnIssues = parseBoolean(getInput('fail_on_issues', 'false'));
   const vercelProtectionBypass = core.getInput('vercel_protection_bypass') || '';
   if (vercelProtectionBypass) {
@@ -257,6 +258,7 @@ async function main() {
     waitAfterLoadMs,
     ignoreConsolePatterns,
     requestHeaders,
+    concurrency,
   });
 
   const runUrl = buildRunUrl(owner, repo);

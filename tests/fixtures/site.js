@@ -33,12 +33,31 @@ const routes = {
          fetch('/api/cart').then(() => { throw new Error('cart total is undefined'); });
        </script>`,
     ),
+  // Complains if anything from an earlier visit is still in the browser.
+  '/visits': () =>
+    page(
+      'Visits',
+      `<main><h1>Visits</h1></main>
+       <script>
+         const visits = Number(localStorage.getItem('visits') || 0) + 1;
+         localStorage.setItem('visits', String(visits));
+         if (visits > 1 || document.cookie.includes('seen=1')) console.error('state leaked from an earlier route');
+         document.cookie = 'seen=1; path=/';
+       </script>`,
+    ),
   // Accepts the connection and never answers. Used to test cancellation.
   '/slow': () => null,
 };
 
-function startFixtureSite({ port = 0 } = {}) {
+function startFixtureSite({ port = 0, latencyMs = 0 } = {}) {
   const server = http.createServer((req, res) => {
+    // ?delay=MS holds one response back; latencyMs holds all of them back.
+    const delay = latencyMs + (Number(new URL(req.url, 'http://fixture').searchParams.get('delay')) || 0);
+    if (delay > 0) setTimeout(() => respond(req, res), delay);
+    else respond(req, res);
+  });
+
+  function respond(req, res) {
     const url = new URL(req.url, 'http://fixture');
     if (url.pathname === '/api/cart') {
       res.writeHead(500, { 'content-type': 'application/json' });
@@ -55,7 +74,7 @@ function startFixtureSite({ port = 0 } = {}) {
     if (html === null) return; // /slow never answers
     res.writeHead(200, { 'content-type': 'text/html' });
     res.end(html);
-  });
+  }
 
   return new Promise((resolve) => {
     server.listen(port, '127.0.0.1', () => {

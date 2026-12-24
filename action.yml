@@ -54,6 +54,10 @@ inputs:
     description: "Extra settle time after page load before QA and screenshots."
     required: false
     default: "750"
+  concurrency:
+    description: "How many routes to load at once (1-8). Each gets its own browser context. Journeys always run one at a time."
+    required: false
+    default: "3"
   ignore_console_patterns:
     description: "Newline-separated text or regex patterns for expected console errors."
     required: false
@@ -132,6 +136,7 @@ runs:
         INPUT_MAX_DIFF_CHARS: ${{ inputs.max_diff_chars }}
         INPUT_ARTIFACT_NAME: ${{ inputs.artifact_name }}
         INPUT_WAIT_AFTER_LOAD_MS: ${{ inputs.wait_after_load_ms }}
+        INPUT_CONCURRENCY: ${{ inputs.concurrency }}
         INPUT_IGNORE_CONSOLE_PATTERNS: ${{ inputs.ignore_console_patterns }}
         INPUT_FAIL_ON_ISSUES: ${{ inputs.fail_on_issues }}
         INPUT_LICENSE_KEY: ${{ inputs.license_key }}

@@ -83,6 +83,7 @@ test('run_qa passes normalized options to the engine and returns a structured re
       base_url: 'http://localhost:3000/',
       paths: ['/', 'pricing'],
       viewport: '390x844',
+      concurrency: 2,
       journeys: [
         {
           name: 'Sign in',
@@ -98,6 +99,7 @@ test('run_qa passes normalized options to the engine and returns a structured re
   assert.equal(call.baseUrl, 'http://localhost:3000');
   assert.deepEqual(call.paths, ['/', '/pricing']);
   assert.deepEqual(call.viewport, { width: 390, height: 844 });
+  assert.equal(call.concurrency, 2);
   assert.equal(call.journeys[0].name, 'Sign in');
   assert.deepEqual(call.journeyEnv, { QA_EMAIL: 'qa@example.com' });
   assert.equal(call.requestHeaders['x-vercel-protection-bypass'], 'bypass');
