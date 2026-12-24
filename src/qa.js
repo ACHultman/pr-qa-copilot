@@ -467,7 +467,8 @@ async function runJourney(run, journey, index) {
     baseUrl: run.baseUrl,
     ignoreConsolePatterns: run.ignoreConsolePatterns,
   });
-  const common = { name: journey.name, startPath: journey.startPath, stepCount: journey.steps.length };
+  const identity = { name: journey.name, startPath: journey.startPath };
+  const stepCount = journey.steps.length;
 
   try {
     await loadAndSettle(page, new URL(journey.startPath, run.baseUrl).toString(), run);
@@ -481,11 +482,12 @@ async function runJourney(run, journey, index) {
     await page.waitForTimeout(run.waitAfterLoadMs);
     await page.screenshot({ path: screenshotPath, fullPage: true });
     return {
-      ...common,
+      ...identity,
       url: page.url(),
       status: issues.length ? 'RUNTIME_ISSUES' : 'PASSED',
       issues,
       stepsCompleted,
+      stepCount,
       screenshot: true,
       screenshotFile,
     };
@@ -499,11 +501,12 @@ async function runJourney(run, journey, index) {
     // failedStep stays null when the start navigation itself failed.
     const failed = reachedSteps ? journey.steps[stepsCompleted] : undefined;
     return {
-      ...common,
+      ...identity,
       url: page.url(),
       status: 'ERROR',
       issues,
       stepsCompleted,
+      stepCount,
       failedStep: failed
         ? {
             number: stepsCompleted + 1,

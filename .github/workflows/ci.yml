@@ -21,11 +21,11 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Typecheck
+        run: npm run typecheck
+
       - name: Unit tests
         run: npm test
-
-      - name: Typecheck (light)
-        run: npm run typecheck
 
       - name: Install Chromium
         run: npx playwright install --with-deps chromium

@@ -1,11 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { runJourneyStep } = require('../src/run');
+const { runJourneyStep } = require('../src/qa');
+const { fake } = require('./helpers');
 
 test('expectText waits for an element containing the expected text', async () => {
   const calls = [];
-  const page = {
+  const page = fake({
     locator(selector) {
       calls.push(['locator', selector]);
       return {
@@ -21,7 +22,7 @@ test('expectText waits for an element containing the expected text', async () =>
         },
       };
     },
-  };
+  });
 
   await runJourneyStep(page, {
     action: 'expectText',
@@ -38,7 +39,7 @@ test('expectText waits for an element containing the expected text', async () =>
 });
 
 test('expectText reports a stable failure when the text never appears', async () => {
-  const page = {
+  const page = fake({
     locator() {
       return {
         first() {
@@ -52,7 +53,7 @@ test('expectText reports a stable failure when the text never appears', async ()
         },
       };
     },
-  };
+  });
 
   await assert.rejects(
     runJourneyStep(page, {

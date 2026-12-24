@@ -174,8 +174,13 @@ export interface ReportJourney {
   screenshotFile?: string;
 }
 
-/** The shape the MCP tools return and the PR comment embeds. */
-export interface Report {
+/**
+ * The shape the MCP tools return and the PR comment embeds.
+ *
+ * A type alias, not an interface, so that it is assignable to the
+ * `Record<string, unknown>` MCP wants for structuredContent.
+ */
+export type Report = {
   baseUrl: string;
   passed: boolean;
   issueCount: number;
@@ -184,7 +189,7 @@ export interface Report {
   aborted?: true;
   startedAt?: string;
   durationMs?: number;
-}
+};
 
 /** A file from the pull request, as GitHub's "list files" returns it. */
 export interface ChangedFile {
@@ -192,4 +197,68 @@ export interface ChangedFile {
   status: string;
   additions: number;
   deletions: number;
+}
+
+/*
+ * GitHub, as far as this code needs it.
+ *
+ * Functions that talk to GitHub take one of these narrow clients instead of
+ * the whole Octokit type. The real Octokit satisfies each of them (src/run.js
+ * is where that is checked), and a test can pass a three-method fake without
+ * casting.
+ */
+
+export interface Deployment {
+  id: number;
+  environment?: string;
+  transient_environment?: boolean;
+  production_environment?: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface DeploymentStatus {
+  id?: number;
+  state: string;
+  environment_url?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface DeploymentsClient {
+  rest: {
+    repos: {
+      listDeployments(params: {
+        owner: string;
+        repo: string;
+        sha: string;
+        per_page: number;
+      }): Promise<{ data: Deployment[] }>;
+      listDeploymentStatuses(params: {
+        owner: string;
+        repo: string;
+        deployment_id: number;
+        per_page: number;
+      }): Promise<{ data: DeploymentStatus[] }>;
+    };
+  };
+}
+
+export interface IssueComment {
+  id: number;
+  body?: string | null;
+  /** Present on real comments. Deliberately not used to decide whose comment it is. */
+  user?: { type?: string } | null;
+}
+
+export interface CommentsClient {
+  /** Every comment on the issue or pull request, oldest first. */
+  list(params: { owner: string; repo: string; issue_number: number }): Promise<IssueComment[]>;
+  update(params: { owner: string; repo: string; comment_id: number; body: string }): Promise<unknown>;
+  create(params: {
+    owner: string;
+    repo: string;
+    issue_number: number;
+    body: string;
+  }): Promise<{ data: { id: number } }>;
 }

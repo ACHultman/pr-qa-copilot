@@ -122,6 +122,7 @@ test('a journey that cannot finish names the failing step and still captures a s
   assert.equal(journey.status, 'ERROR');
   assert.equal(journey.stepsCompleted, 1);
   assert.deepEqual(journey.failedStep, { number: 2, action: 'click', selector: '#does-not-exist' });
+  assert.ok(journey.error && journey.screenshotFile);
   assert.match(journey.error, /Timeout 1000ms exceeded/);
   assert.doesNotMatch(journey.error, /\u001b/);
   assert.equal(journey.url, `${site.url}/login`);

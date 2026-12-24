@@ -126,10 +126,36 @@ const journeyInputSchema = z.object({
     .describe('1 to 30 steps, run in order. The journey stops at the first step that fails.'),
 });
 
+/**
+ * @typedef {import('@modelcontextprotocol/server').CallToolResult} CallToolResult
+ * @typedef {import('@modelcontextprotocol/server').ResourceLink} ResourceLink
+ * @typedef {import('../types').Environment} Environment
+ * @typedef {import('../types').Journey} Journey
+ * @typedef {import('../types').Report} Report
+ */
+
+/**
+ * A local run as the tools return it: the report plus where its files are.
+ *
+ * @typedef {Report & { runId: string, artifactDir: string, galleryFile: string }} LocalReport
+ */
+
+/**
+ * A tool-level failure the model can read and act on, as opposed to a
+ * protocol error.
+ *
+ * @param {string} text
+ * @returns {CallToolResult}
+ */
 function fail(text) {
   return { content: [{ type: 'text', text }], isError: true };
 }
 
+/**
+ * @param {Record<string, unknown>} report
+ * @param {ResourceLink[]} [links]
+ * @returns {CallToolResult}
+ */
 function ok(report, links = []) {
   return {
     content: [{ type: 'text', text: JSON.stringify(report) }, ...links],
@@ -146,12 +172,16 @@ function newRunId(now = new Date()) {
  * Journeys arrive from a model, and a journey can type ${NAME} into any page.
  * So the server exposes only variables named QA_* plus any listed in
  * PR_QA_JOURNEY_ENV, never the whole environment.
+ *
+ * @param {Environment} env
+ * @returns {Record<string, string>}
  */
 function journeyEnvironment(env) {
   const extra = String(env.PR_QA_JOURNEY_ENV || '')
     .split(',')
     .map((name) => name.trim())
     .filter(Boolean);
+  /** @type {Record<string, string>} */
   const allowed = {};
   for (const [name, value] of Object.entries(env)) {
     if (value !== undefined && (name.startsWith('QA_') || extra.includes(name))) allowed[name] = value;
@@ -159,7 +189,13 @@ function journeyEnvironment(env) {
   return allowed;
 }
 
+/**
+ * @param {readonly Journey[]} journeys
+ * @param {Environment} allowedEnv
+ * @returns {string[]} names used in a `${NAME}` placeholder that journeys may not read
+ */
 function missingPlaceholders(journeys, allowedEnv) {
+  /** @type {Set<string>} */
   const missing = new Set();
   for (const journey of journeys) {
     for (const step of journey.steps) {
@@ -171,21 +207,44 @@ function missingPlaceholders(journeys, allowedEnv) {
   return [...missing];
 }
 
+/**
+ * @param {Pick<Report, 'routes' | 'journeys'>} report
+ * @returns {ResourceLink[]} one per failing route or journey that has a screenshot, capped
+ */
 function screenshotLinks(report) {
-  return [...report.routes, ...report.journeys]
-    .filter((entry) => isFailure(entry) && entry.screenshotFile)
-    .slice(0, MAX_SCREENSHOT_LINKS)
-    .map((entry) => ({
+  /** @type {ResourceLink[]} */
+  const links = [];
+  /**
+   * @param {string | undefined} file
+   * @param {string} subject
+   */
+  const add = (file, subject) => {
+    if (!file || links.length >= MAX_SCREENSHOT_LINKS) return;
+    links.push({
       type: 'resource_link',
-      uri: pathToFileURL(entry.screenshotFile).href,
-      name: path.basename(entry.screenshotFile),
-      description: `Screenshot for failing ${entry.name ? `journey "${entry.name}"` : `route ${entry.path}`}`,
+      uri: pathToFileURL(file).href,
+      name: path.basename(file),
+      description: `Screenshot for failing ${subject}`,
       mimeType: 'image/png',
-    }));
+    });
+  };
+  for (const route of report.routes) {
+    if (isFailure(route)) add(route.screenshotFile, `route ${route.path}`);
+  }
+  for (const journey of report.journeys) {
+    if (isFailure(journey)) add(journey.screenshotFile, `journey "${journey.name}"`);
+  }
+  return links;
 }
 
+/** @param {unknown} error */
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** @param {unknown} error */
 function launchFailure(error) {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = messageOf(error);
   if (/Executable doesn't exist|playwright install/i.test(message)) {
     return 'Chromium is not installed for Playwright. Run `npx playwright install chromium` in the pr-qa-copilot checkout, then call run_qa again.';
   }
@@ -196,7 +255,7 @@ function launchFailure(error) {
  * @param {object} [deps] injection points for tests
  * @param {typeof defaultRunQA} [deps.runQA]
  * @param {typeof fetch} [deps.fetchImpl]
- * @param {Record<string,string|undefined>} [deps.env]
+ * @param {Environment} [deps.env]
  * @param {string} [deps.cwd] journey_file is resolved inside this directory
  * @param {string} [deps.runsDir] one subdirectory of evidence per run
  */
@@ -211,6 +270,10 @@ function createServer({
 } = {}) {
   const server = new McpServer({ name: 'pr-qa-copilot', version }, { instructions: INSTRUCTIONS });
 
+  /**
+   * @param {string} runId
+   * @returns {Promise<LocalReport>}
+   */
   async function readRun(runId) {
     const artifactDir = path.join(runsDir, runId);
     const summary = JSON.parse(await fsp.readFile(path.join(artifactDir, 'summary.json'), 'utf8'));
@@ -327,7 +390,7 @@ function createServer({
         });
         journeys = parseJourneyConfig({ journeys: [...inline, ...fromFile] });
       } catch (error) {
-        return fail(`Invalid journeys: ${error.message}`);
+        return fail(`Invalid journeys: ${messageOf(error)}`);
       }
 
       if (!paths.length && !journeys.length) {
@@ -421,8 +484,10 @@ function createServer({
       try {
         report = await readRun(runId);
       } catch (error) {
-        if (error?.code === 'ENOENT') return fail(`No finished run with id ${runId} in ${runsDir}.`);
-        return fail(`Could not read run ${runId}: ${error.message}`);
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+          return fail(`No finished run with id ${runId} in ${runsDir}.`);
+        }
+        return fail(`Could not read run ${runId}: ${messageOf(error)}`);
       }
       const shaped = args.failures_only ? onlyFailures(report) : report;
       return ok(shaped, screenshotLinks(shaped));
@@ -459,10 +524,10 @@ function createServer({
         });
         return ok(report);
       } catch (error) {
-        if (error?.name === 'TimeoutError') {
+        if (error instanceof Error && error.name === 'TimeoutError') {
           return fail(`GitHub did not answer within ${GITHUB_TIMEOUT_MS / 1000}s.`);
         }
-        return fail(error instanceof Error ? error.message : String(error));
+        return fail(messageOf(error));
       }
     },
   );

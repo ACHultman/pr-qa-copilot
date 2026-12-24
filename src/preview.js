@@ -2,6 +2,17 @@
  * Resolve a browser-safe preview URL from GitHub deployment statuses.
  */
 
+/**
+ * @typedef {import('./types').Deployment} Deployment
+ * @typedef {import('./types').DeploymentStatus} DeploymentStatus
+ * @typedef {import('./types').DeploymentsClient} DeploymentsClient
+ * @typedef {{ url: string, deployment: Deployment, status: DeploymentStatus }} PreviewMatch
+ */
+
+/**
+ * @param {unknown} value
+ * @returns {string | null} the URL without fragment or trailing slash, or null if it is not http(s)
+ */
 function normalizeHttpUrl(value) {
   if (typeof value !== 'string' || !value.trim()) return null;
 
@@ -15,12 +26,22 @@ function normalizeHttpUrl(value) {
   }
 }
 
+/**
+ * @param {unknown} value
+ * @param {number} [fallback]
+ * @returns {number} whole seconds, 0 to 900
+ */
 function parsePreviewWaitSeconds(value, fallback = 300) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.max(0, Math.min(900, Math.round(parsed)));
 }
 
+/**
+ * @typedef {{ id?: number, created_at?: string, updated_at?: string }} Dated
+ * @param {Dated | undefined} a
+ * @param {Dated | undefined} b
+ */
 function compareNewest(a, b) {
   const aTime = Date.parse(a?.updated_at || a?.created_at || '') || 0;
   const bTime = Date.parse(b?.updated_at || b?.created_at || '') || 0;
@@ -28,12 +49,21 @@ function compareNewest(a, b) {
   return Number(b?.id || 0) - Number(a?.id || 0);
 }
 
+/** @param {Deployment} deployment */
 function deploymentRank(deployment) {
   if (deployment?.transient_environment) return 0;
   if (!deployment?.production_environment) return 1;
   return 2;
 }
 
+/**
+ * @param {object} options
+ * @param {DeploymentsClient} options.octokit
+ * @param {string} options.owner
+ * @param {string} options.repo
+ * @param {string} options.sha
+ * @returns {Promise<PreviewMatch | null>}
+ */
 async function findSuccessfulDeployment({ octokit, owner, repo, sha }) {
   const response = await octokit.rest.repos.listDeployments({
     owner,
@@ -66,6 +96,22 @@ async function findSuccessfulDeployment({ octokit, owner, repo, sha }) {
   return null;
 }
 
+/**
+ * Polls until the commit has a successful deployment with a URL.
+ *
+ * @param {object} options
+ * @param {DeploymentsClient} options.octokit
+ * @param {string} options.owner
+ * @param {string} options.repo
+ * @param {string} options.sha
+ * @param {number} [options.waitSeconds]
+ * @param {number} [options.pollIntervalMs]
+ * @param {(milliseconds: number) => Promise<unknown>} [options.sleep]
+ * @param {() => number} [options.now]
+ * @param {(message: string) => void} [options.log]
+ * @returns {Promise<PreviewMatch>}
+ * @throws when the wait runs out
+ */
 async function discoverPreviewUrl({
   octokit,
   owner,

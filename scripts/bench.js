@@ -40,6 +40,7 @@ async function main() {
         times.push(performance.now() - started);
       }
       times.sort((a, b) => a - b);
+      /** @param {number} ms */
       const seconds = (ms) => (ms / 1000).toFixed(2);
       console.log(
         `concurrency ${concurrency}: median ${seconds(times[Math.floor(RUNS / 2)])}s  (min ${seconds(times[0])}s, max ${seconds(times[RUNS - 1])}s)`,

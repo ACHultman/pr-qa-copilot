@@ -1,4 +1,7 @@
-/* eslint-disable no-console */
+/**
+ * The GitHub Action: reads inputs, finds the preview, runs the engine, and
+ * posts the report. scripts/run.js is the entry point that calls main().
+ */
 
 const path = require('path');
 
@@ -13,34 +16,71 @@ const {
 } = require('./lib');
 const { normalizeHttpUrl, parsePreviewWaitSeconds, discoverPreviewUrl } = require('./preview');
 const { buildVercelRequestHeaders } = require('./request-headers');
-const { runQA, runJourneyStep, loadJourneys, clampConcurrency } = require('./qa');
-const { COMMENT_MARKER, embedSummary, upsertComment } = require('./pr-comment');
+const { runQA, loadJourneys, clampConcurrency } = require('./qa');
+const { embedSummary, upsertComment } = require('./pr-comment');
 const { validateLicense, describeLicense } = require('./license');
 
-let core;
-let github;
+/**
+ * @actions/core and @actions/github are ESM-only, so they are loaded with a
+ * dynamic import in main() and their types are named here the long way.
+ *
+ * @typedef {typeof import('@actions/core', { with: { 'resolution-mode': 'import' } })} Core
+ * @typedef {ReturnType<typeof import('@actions/github', { with: { 'resolution-mode': 'import' } }).getOctokit>} Octokit
+ */
 
-async function loadActionsToolkit() {
-  [core, github] = await Promise.all([import('@actions/core'), import('@actions/github')]);
-}
+/**
+ * What the comment says about the pull request itself, taken from GitHub
+ * without a model.
+ *
+ * @typedef {object} PrFacts
+ * @property {string} title
+ * @property {string} author
+ * @property {number} additions
+ * @property {number} deletions
+ * @property {number} changedFiles
+ * @property {import('./types').ChangedFile[]} files
+ */
 
-function mustGetInput(name) {
-  const v = core.getInput(name, { required: true });
-  if (!v) throw new Error(`Missing required input: ${name}`);
-  return v;
-}
+/**
+ * @typedef {{ mode: 'deterministic', deterministic: PrFacts }
+ *   | { mode: 'openai', deterministic: PrFacts, llmMarkdown: string }} PrSummary
+ */
 
-function getInput(name, fallback) {
-  const v = core.getInput(name);
-  return v ? v : fallback;
-}
+const DEFAULT_LICENSE_SERVER = 'https://pr-qa-copilot.vercel.app';
+const DEFAULT_MAX_DIFF_CHARS = 12_000;
 
+/**
+ * @param {string} owner
+ * @param {string} repo
+ */
 function buildRunUrl(owner, repo) {
   const runId = process.env.GITHUB_RUN_ID;
   if (!runId) return null;
   return `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
 }
 
+/**
+ * @param {unknown} value
+ * @param {number} fallback
+ * @param {number} min
+ * @param {number} max
+ */
+function boundedNumber(value, fallback, min, max) {
+  const parsed = Number(value);
+  return Math.max(min, Math.min(max, Number.isFinite(parsed) ? parsed : fallback));
+}
+
+/**
+ * @param {object} options
+ * @param {Octokit} options.octokit
+ * @param {string} options.owner
+ * @param {string} options.repo
+ * @param {number} options.prNumber
+ * @param {string} options.openaiApiKey empty to skip the model summary
+ * @param {string} options.openaiModel
+ * @param {number} options.maxDiffChars
+ * @returns {Promise<PrSummary>}
+ */
 async function summarizePR({ octokit, owner, repo, prNumber, openaiApiKey, openaiModel, maxDiffChars }) {
   const pr = await octokit.rest.pulls.get({ owner, repo, pull_number: prNumber });
 
@@ -58,6 +98,7 @@ async function summarizePR({ octokit, owner, repo, prNumber, openaiApiKey, opena
     deletions: f.deletions,
   }));
 
+  /** @type {PrFacts} */
   const deterministic = {
     title: pr.data.title,
     author: pr.data.user?.login || 'unknown',
@@ -81,7 +122,8 @@ async function summarizePR({ octokit, owner, repo, prNumber, openaiApiKey, opena
 
   const diffText = String(diffRes.data || '').slice(0, maxDiffChars);
 
-  const OpenAI = require('openai');
+  // Required here so a run without a key never loads the SDK.
+  const { OpenAI } = require('openai');
   const client = new OpenAI({ apiKey: openaiApiKey });
 
   const prompt = `You are a senior engineer reviewing a PR. Output markdown.
@@ -124,8 +166,14 @@ ${diffText}
 }
 
 async function main() {
-  await loadActionsToolkit();
-  const token = mustGetInput('github_token');
+  const [core, github] = await Promise.all([import('@actions/core'), import('@actions/github')]);
+  /**
+   * @param {string} name
+   * @param {string} fallback used when the input is empty
+   */
+  const getInput = (name, fallback) => core.getInput(name) || fallback;
+
+  const token = core.getInput('github_token', { required: true });
   const configuredBaseUrl = core.getInput('base_url') || '';
   const paths = parsePaths(getInput('paths', '/'));
   const autoPaths = parseBoolean(getInput('auto_paths', 'true'), true);
@@ -137,11 +185,7 @@ async function main() {
   if (journeys.length) {
     core.info(`Loaded ${journeys.length} configured journey${journeys.length === 1 ? '' : 's'}.`);
   }
-  const requestedWait = Number(getInput('wait_after_load_ms', '750'));
-  const waitAfterLoadMs = Math.max(
-    0,
-    Math.min(10_000, Number.isFinite(requestedWait) ? requestedWait : 750),
-  );
+  const waitAfterLoadMs = boundedNumber(getInput('wait_after_load_ms', '750'), 750, 0, 10_000);
   const ignoreConsolePatterns = String(core.getInput('ignore_console_patterns') || '')
     .split(/\r?\n/)
     .map((pattern) => pattern.trim())
@@ -157,13 +201,21 @@ async function main() {
 
   const openaiApiKey = core.getInput('openai_api_key') || '';
   const openaiModel = getInput('openai_model', 'gpt-4o-mini');
-  const maxDiffChars = Number(getInput('max_diff_chars', '12000'));
+  const maxDiffChars = boundedNumber(
+    getInput('max_diff_chars', String(DEFAULT_MAX_DIFF_CHARS)),
+    DEFAULT_MAX_DIFF_CHARS,
+    0,
+    200_000,
+  );
 
   const ctx = github.context;
   const pr = ctx.payload.pull_request;
   const owner = ctx.repo.owner;
   const repo = ctx.repo.repo;
+  /** @type {number | null} */
   const prNumber = pr?.number || null;
+  /** @type {string | undefined} */
+  const headSha = pr?.head?.sha;
 
   const octokit = github.getOctokit(token);
 
@@ -172,7 +224,7 @@ async function main() {
     throw new Error('base_url must be a valid http:// or https:// URL.');
   }
   if (!baseUrl) {
-    if (!pr?.head?.sha) {
+    if (!headSha) {
       throw new Error(
         'base_url is required outside a pull_request run because there is no PR head deployment to discover.',
       );
@@ -182,7 +234,7 @@ async function main() {
     );
     core.info(
       'Discovering a successful GitHub preview deployment for ' +
-        pr.head.sha.slice(0, 7) +
+        headSha.slice(0, 7) +
         ' (up to ' +
         previewWaitSeconds +
         's).',
@@ -191,7 +243,7 @@ async function main() {
       octokit,
       owner,
       repo,
-      sha: pr.head.sha,
+      sha: headSha,
       waitSeconds: previewWaitSeconds,
       log: (message) => core.info(message),
     });
@@ -215,24 +267,16 @@ async function main() {
   );
 
   const licenseKey = core.getInput('license_key') || '';
-  const licenseServerUrl =
-    core.getInput('license_server_url') || 'https://pr-qa-copilot.vercel.app';
+  const licenseServerUrl = getInput('license_server_url', DEFAULT_LICENSE_SERVER);
   if (licenseKey) core.setSecret(licenseKey);
   const license = await validateLicense({ licenseKey, licenseServerUrl });
   const licenseMessage = describeLicense(license, licenseServerUrl);
   if (licenseMessage.log) core[licenseMessage.level](licenseMessage.log);
   const enableDiffs = license.status === 'valid';
 
+  /** @type {PrSummary} */
   const summary = prNumber
-    ? await summarizePR({
-      octokit,
-      owner,
-      repo,
-      prNumber,
-      openaiApiKey: openaiApiKey || null,
-      openaiModel,
-      maxDiffChars,
-    })
+    ? await summarizePR({ octokit, owner, repo, prNumber, openaiApiKey, openaiModel, maxDiffChars })
     : {
         mode: 'deterministic',
         deterministic: {
@@ -304,7 +348,11 @@ async function main() {
 
   if (prNumber) {
     await upsertComment({
-      octokit,
+      comments: {
+        list: (params) => octokit.paginate(octokit.rest.issues.listComments, { ...params, per_page: 100 }),
+        update: (params) => octokit.rest.issues.updateComment(params),
+        create: (params) => octokit.rest.issues.createComment(params),
+      },
       owner,
       repo,
       prNumber,
@@ -320,15 +368,4 @@ async function main() {
   }
 }
 
-module.exports = { main, runJourneyStep, COMMENT_MARKER };
-
-if (require.main === module) {
-  main().catch((e) => {
-    const message = e instanceof Error ? e.message : String(e);
-    if (core) core.setFailed(message);
-    else {
-      console.error(message);
-      process.exitCode = 1;
-    }
-  });
-}
+module.exports = { main };

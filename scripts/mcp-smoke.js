@@ -12,18 +12,28 @@ const { Client } = require('@modelcontextprotocol/client');
 const { StdioClientTransport, getDefaultEnvironment } = require('@modelcontextprotocol/client/stdio');
 const { startFixtureSite } = require('../tests/fixtures/site');
 
+/**
+ * @param {string} label
+ * @param {unknown} value
+ */
 const print = (label, value) => console.log(`\n# ${label}\n${typeof value === 'string' ? value : JSON.stringify(value, null, 2)}`);
 
+/**
+ * @param {string} label
+ * @param {Awaited<ReturnType<Client['callTool']>>} result
+ * @returns {Record<string, any> | null} the structured content, or null for a tool error
+ */
 function show(label, result) {
   if (result.isError) {
-    print(`${label} (tool error)`, result.content[0].text);
+    const [first] = result.content;
+    print(`${label} (tool error)`, first?.type === 'text' ? first.text : first);
     process.exitCode = 1;
     return null;
   }
   print(label, result.structuredContent);
   const links = result.content.filter((item) => item.type === 'resource_link').map((item) => item.uri);
   if (links.length) print('resource links', links.join('\n'));
-  return result.structuredContent;
+  return result.structuredContent ?? null;
 }
 
 async function main() {
@@ -110,6 +120,7 @@ async function main() {
   }
 }
 
+/** @param {string[]} names environment variables to hand to the server when they are set */
 function passThrough(names) {
   return Object.fromEntries(names.filter((name) => process.env[name]).map((name) => [name, process.env[name]]));
 }

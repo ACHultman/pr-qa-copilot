@@ -15,7 +15,7 @@
     "test:integration": "node --test \"tests/integration/*.test.js\"",
     "mcp": "node bin/pr-qa-copilot-mcp.js",
     "mcp:smoke": "node scripts/mcp-smoke.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tests/tsconfig.json",
     "bench": "node scripts/bench.js"
   },
   "dependencies": {
@@ -31,6 +31,8 @@
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^20.11.30",
+    "@types/pixelmatch": "^5.2.6",
+    "@types/pngjs": "^6.0.5",
     "typescript": "^5.5.4"
   }
 }

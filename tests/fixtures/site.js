@@ -8,9 +8,14 @@
 
 const http = require('http');
 
+/**
+ * @param {string} title
+ * @param {string} body
+ */
 const page = (title, body) =>
   `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body>${body}</body></html>`;
 
+/** @type {Record<string, (url: URL) => string | null>} */
 const routes = {
   '/': () => page('Home', '<main><h1>Fixture home</h1><a href="/login">Sign in</a></main>'),
   '/login': () =>
@@ -49,16 +54,26 @@ const routes = {
   '/slow': () => null,
 };
 
+/**
+ * @param {object} [options]
+ * @param {number} [options.port] 0 picks a free one
+ * @param {number} [options.latencyMs] delay added to every response
+ * @returns {Promise<{ url: string, close: () => Promise<void> }>}
+ */
 function startFixtureSite({ port = 0, latencyMs = 0 } = {}) {
   const server = http.createServer((req, res) => {
     // ?delay=MS holds one response back; latencyMs holds all of them back.
-    const delay = latencyMs + (Number(new URL(req.url, 'http://fixture').searchParams.get('delay')) || 0);
+    const delay = latencyMs + (Number(new URL(req.url || '/', 'http://fixture').searchParams.get('delay')) || 0);
     if (delay > 0) setTimeout(() => respond(req, res), delay);
     else respond(req, res);
   });
 
+  /**
+   * @param {http.IncomingMessage} req
+   * @param {http.ServerResponse} res
+   */
   function respond(req, res) {
-    const url = new URL(req.url, 'http://fixture');
+    const url = new URL(req.url || '/', 'http://fixture');
     if (url.pathname === '/api/cart') {
       res.writeHead(500, { 'content-type': 'application/json' });
       res.end('{"error":"boom"}');
@@ -78,12 +93,13 @@ function startFixtureSite({ port = 0, latencyMs = 0 } = {}) {
 
   return new Promise((resolve) => {
     server.listen(port, '127.0.0.1', () => {
+      const address = /** @type {import('net').AddressInfo} */ (server.address());
       resolve({
-        url: `http://127.0.0.1:${server.address().port}`,
+        url: `http://127.0.0.1:${address.port}`,
         close: () =>
           new Promise((done) => {
             server.closeAllConnections();
-            server.close(done);
+            server.close(() => done());
           }),
       });
     });

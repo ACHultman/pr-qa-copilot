@@ -1,7 +1,20 @@
 /**
- * Pure helper functions (importable for unit tests).
+ * Pure helpers: input parsing, route inference, journey validation, and the
+ * markdown tables in the PR comment. No I/O.
  */
 
+/**
+ * @typedef {import('./types').Journey} Journey
+ * @typedef {import('./types').JourneyStep} JourneyStep
+ * @typedef {import('./types').JourneyAction} JourneyAction
+ * @typedef {import('./types').Viewport} Viewport
+ * @typedef {import('./types').Environment} Environment
+ */
+
+/**
+ * @param {unknown} multiline newline-separated paths
+ * @returns {string[]} each beginning with "/"
+ */
 function parsePaths(multiline) {
   return String(multiline || '')
     .split(/\r?\n/)
@@ -10,12 +23,20 @@ function parsePaths(multiline) {
     .map((p) => (p.startsWith('/') ? p : `/${p}`));
 }
 
+/**
+ * @param {unknown} spec WIDTHxHEIGHT
+ * @returns {Viewport} 1280x720 when the spec does not parse
+ */
 function parseViewport(spec) {
   const m = String(spec || '').trim().match(/^(\d+)x(\d+)$/i);
   if (!m) return { width: 1280, height: 720 };
   return { width: Number(m[1]), height: Number(m[2]) };
 }
 
+/**
+ * @param {unknown} value
+ * @param {boolean} [fallback] returned for empty or unrecognised input
+ */
 function parseBoolean(value, fallback = false) {
   const normalized = String(value ?? '').trim().toLowerCase();
   if (!normalized) return fallback;
@@ -24,17 +45,25 @@ function parseBoolean(value, fallback = false) {
   return fallback;
 }
 
+/** @param {unknown} value */
 function normalizeVisibleText(value) {
   return String(value ?? '').replace(/\s+/g, ' ').trim();
 }
 
+const APP_ROUTE = /^(?:src\/)?app\/(.+?)\/page\.(?:js|jsx|ts|tsx)$/;
+const APP_ROOT = /^(?:src\/)?app\/page\.(?:js|jsx|ts|tsx)$/;
+const PAGES_ROUTE = /^(?:src\/)?pages\/(.+?)\.(?:js|jsx|ts|tsx)$/;
+
+/**
+ * Maps changed files to the static Next.js routes they define. Dynamic
+ * segments, API routes and deleted pages are skipped.
+ *
+ * @param {readonly (string | { filename?: string, status?: string } | null | undefined)[] | null | undefined} files
+ * @returns {string[]}
+ */
 function inferPathsFromFiles(files) {
+  /** @type {string[]} */
   const paths = [];
-  const routePatterns = [
-    /^(?:src\/)?app\/(.+?)\/page\.(?:js|jsx|ts|tsx)$/,
-    /^(?:src\/)?app\/page\.(?:js|jsx|ts|tsx)$/,
-    /^(?:src\/)?pages\/(.+?)\.(?:js|jsx|ts|tsx)$/,
-  ];
 
   for (const file of files || []) {
     const filename = typeof file === 'string' ? file : file?.filename;
@@ -43,17 +72,18 @@ function inferPathsFromFiles(files) {
     if (typeof file === 'object' && file?.status === 'removed') continue;
     if (!filename || /(?:^|\/)api\//.test(filename)) continue;
 
+    /** @type {string | null} */
     let route = null;
-    const appMatch = filename.match(routePatterns[0]);
+    const appMatch = filename.match(APP_ROUTE);
     if (appMatch) {
       route = appMatch[1]
         .split('/')
         .filter((segment) => !/^\(.+\)$/.test(segment) && !segment.startsWith('@'))
         .join('/');
-    } else if (routePatterns[1].test(filename)) {
+    } else if (APP_ROOT.test(filename)) {
       route = '';
     } else {
-      const pagesMatch = filename.match(routePatterns[2]);
+      const pagesMatch = filename.match(PAGES_ROUTE);
       if (pagesMatch && !/^_(?:app|document|error)$/.test(pagesMatch[1])) {
         route = pagesMatch[1].replace(/(?:^|\/)index$/, '');
       }
@@ -67,10 +97,19 @@ function inferPathsFromFiles(files) {
   return paths;
 }
 
+/**
+ * @param {readonly string[] | null | undefined} configured
+ * @param {readonly string[] | null | undefined} inferred
+ * @returns {string[]} configured first, then inferred, without duplicates
+ */
 function mergePaths(configured, inferred) {
   return [...new Set([...(configured || []), ...(inferred || [])])];
 }
 
+/**
+ * @param {string} p a route path or a journey name
+ * @returns {string} a filename stem: "home" for "/", otherwise the path with unsafe characters replaced
+ */
 function safeFileStem(p) {
   if (p === '/' || p === '') return 'home';
   return String(p)
@@ -80,6 +119,10 @@ function safeFileStem(p) {
     .slice(0, 80);
 }
 
+/**
+ * @param {readonly (Pick<import('./types').RouteResult, 'path' | 'status' | 'mismatch'> & { issues?: readonly unknown[] })[] | null | undefined} results
+ * @returns {string} a markdown table, one row per route
+ */
 function renderVisualMarkdown(results) {
   const header = `| Path | Result | Runtime issues | Visual change |\n|---|---:|---:|---:|`;
   const rows = (results || [])
@@ -93,6 +136,7 @@ function renderVisualMarkdown(results) {
   return `${header}\n${rows}`;
 }
 
+/** @type {ReadonlySet<string>} */
 const JOURNEY_ACTIONS = new Set([
   'check',
   'click',
@@ -104,6 +148,7 @@ const JOURNEY_ACTIONS = new Set([
   'waitFor',
 ]);
 
+/** @type {ReadonlySet<string>} */
 const ACTIONS_REQUIRING_SELECTOR = new Set([
   'check',
   'click',
@@ -114,6 +159,7 @@ const ACTIONS_REQUIRING_SELECTOR = new Set([
   'waitFor',
 ]);
 
+/** @type {ReadonlySet<string>} */
 const ACTIONS_REQUIRING_VALUE = new Set([
   'expectText',
   'expectUrl',
@@ -122,6 +168,11 @@ const ACTIONS_REQUIRING_VALUE = new Set([
   'select',
 ]);
 
+/**
+ * @param {unknown} value
+ * @param {string} label how the field is named in the error message
+ * @param {number} maxLength
+ */
 function boundedString(value, label, maxLength) {
   if (typeof value !== 'string' || !value.trim()) {
     throw new Error(`${label} must be a non-empty string.`);
@@ -133,15 +184,35 @@ function boundedString(value, label, maxLength) {
   return normalized;
 }
 
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Validates journeys from a file or a tool call. Everything the engine later
+ * relies on (known actions, the selector and value each action needs, bounded
+ * lengths and counts, same-origin paths) is enforced here, so the result can
+ * be trusted without further checks.
+ *
+ * @param {unknown} raw JSON text, `{ journeys: [...] }`, or a bare array
+ * @returns {Journey[]}
+ */
 function parseJourneyConfig(raw) {
+  /** @type {unknown} */
   let parsed;
   try {
     parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
   } catch (error) {
-    throw new Error(`Journey file is not valid JSON: ${error.message}`);
+    throw new Error(`Journey file is not valid JSON: ${error instanceof Error ? error.message : String(error)}`, {
+      cause: error,
+    });
   }
 
-  const source = Array.isArray(parsed) ? parsed : parsed?.journeys;
+  const source = Array.isArray(parsed) ? parsed : isPlainObject(parsed) ? parsed.journeys : undefined;
   if (!Array.isArray(source)) {
     throw new Error('Journey file must contain a "journeys" array.');
   }
@@ -150,8 +221,8 @@ function parseJourneyConfig(raw) {
   }
 
   const seenNames = new Set();
-  return source.map((journey, journeyIndex) => {
-    if (!journey || typeof journey !== 'object' || Array.isArray(journey)) {
+  return source.map((/** @type {unknown} */ journey, journeyIndex) => {
+    if (!isPlainObject(journey)) {
       throw new Error(`Journey ${journeyIndex + 1} must be an object.`);
     }
 
@@ -177,9 +248,9 @@ function parseJourneyConfig(raw) {
       throw new Error(`Journey "${name}" may contain at most 30 steps.`);
     }
 
-    const steps = journey.steps.map((step, stepIndex) => {
+    const steps = journey.steps.map((/** @type {unknown} */ step, stepIndex) => {
       const prefix = `Journey "${name}" step ${stepIndex + 1}`;
-      if (!step || typeof step !== 'object' || Array.isArray(step)) {
+      if (!isPlainObject(step)) {
         throw new Error(`${prefix} must be an object.`);
       }
       const action = boundedString(step.action, `${prefix} action`, 40);
@@ -187,7 +258,9 @@ function parseJourneyConfig(raw) {
         throw new Error(`${prefix} has unsupported action "${action}".`);
       }
 
-      const normalized = { action };
+      // The membership test above is what makes this a JourneyAction.
+      /** @type {JourneyStep} */
+      const normalized = { action: /** @type {JourneyAction} */ (action) };
       if (ACTIONS_REQUIRING_SELECTOR.has(action)) {
         normalized.selector = boundedString(step.selector, `${prefix} selector`, 500);
       }
@@ -196,6 +269,7 @@ function parseJourneyConfig(raw) {
       }
       if (
         action === 'expectUrl' &&
+        normalized.value !== undefined &&
         (!normalized.value.startsWith('/') ||
           normalized.value.startsWith('//') ||
           normalized.value.includes('\\'))
@@ -218,6 +292,13 @@ function parseJourneyConfig(raw) {
   });
 }
 
+/**
+ * Replaces each `${NAME}` with that variable from `environment`.
+ *
+ * @param {string} value
+ * @param {Environment} [environment]
+ * @throws when a referenced variable is not defined, so a typo cannot type an empty string into a form
+ */
 function resolveJourneyValue(value, environment = process.env) {
   return String(value).replace(/\$\{([A-Z_][A-Z0-9_]*)\}/g, (_match, name) => {
     if (!Object.prototype.hasOwnProperty.call(environment, name)) {
@@ -227,6 +308,10 @@ function resolveJourneyValue(value, environment = process.env) {
   });
 }
 
+/**
+ * @param {readonly (Pick<import('./types').JourneyResult, 'name' | 'status' | 'stepsCompleted' | 'stepCount' | 'error'> & { issues?: readonly unknown[] })[] | null | undefined} results
+ * @returns {string} a markdown table, one row per journey; empty when there are none
+ */
 function renderJourneyMarkdown(results) {
   if (!results?.length) return '';
   const header = `| Journey | Result | Steps | Runtime issues | Failure |\n|---|---:|---:|---:|---|`;
