@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 - `npm run typecheck` now checks something: `strict` type checking of the JavaScript source through JSDoc, zero errors, in CI
 - Added ESLint (flat config) with zero warnings allowed, in CI
 - `licensing/` has tests and its own CI job
+- `licensing/` moves to `stripe` 23 (from 16). The SDK now sends its own pinned API version instead of `2024-06-20`, and new tests drive the real SDK against a local server to check the checkout and subscription-search requests
 - Removed leftovers nothing referenced: `playwright/visual.spec.ts`, `playwright.config.ts`, `examples/nextjs`, `.env.example`, the `ncc build` script, and `renovate.json` (Dependabot stays)
 
 ## 0.5.2

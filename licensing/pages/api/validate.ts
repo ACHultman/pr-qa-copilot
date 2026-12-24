@@ -1,6 +1,7 @@
-import Stripe from 'stripe';
+import type Stripe from 'stripe';
 
 import { createValidateHandler, type SearchSubscriptions } from '../../lib/license.ts';
+import { createStripe, searchSubscriptionsWith } from '../../lib/stripe.ts';
 
 const stripeSecret = process.env.STRIPE_SECRET_KEY || '';
 
@@ -9,9 +10,8 @@ const stripeSecret = process.env.STRIPE_SECRET_KEY || '';
 let stripe: Stripe | undefined;
 
 const searchSubscriptions: SearchSubscriptions = async (query) => {
-  stripe ??= new Stripe(stripeSecret, { apiVersion: '2024-06-20' });
-  const found = await stripe.subscriptions.search({ query, limit: 5 });
-  return found.data;
+  stripe ??= createStripe(stripeSecret);
+  return searchSubscriptionsWith(stripe)(query);
 };
 
 export default createValidateHandler(stripeSecret ? searchSubscriptions : null);
