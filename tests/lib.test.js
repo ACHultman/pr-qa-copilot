@@ -149,9 +149,20 @@ test('renderJourneyMarkdown reports completed steps and runtime issues', () => {
     },
   ]);
 
-  assert.match(markdown, /\| Pricing to checkout \| \*\*PASSED\*\* \| 3\/3 \| None \| — \|/);
+  assert.match(markdown, /\| Pricing to checkout \| \*\*PASSED\*\* \| 3\/3 \| None \| None \|/);
   assert.match(
     markdown,
     /\| Cancel subscription \| \*\*ERROR\*\* \| 2\/4 \| 1 \| Expected text was not found\. \|/,
+  );
+});
+
+test('inferPathsFromFiles skips pages the PR deleted', () => {
+  assert.deepEqual(
+    inferPathsFromFiles([
+      { filename: 'app/pricing/page.tsx', status: 'removed' },
+      { filename: 'app/about/page.tsx', status: 'modified' },
+      { filename: 'pages/blog.tsx', status: 'renamed' },
+    ]),
+    ['/about', '/blog'],
   );
 });
