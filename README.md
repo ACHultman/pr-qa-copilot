@@ -309,7 +309,7 @@ npm run bench                     # time the fixture site at several route concu
 - Chromium only, one viewport per run.
 - Route inference understands Next.js `app/` and `pages/` and skips dynamic segments.
 - Routes load three at a time by default. Journeys run one at a time, because they sign in and submit forms and two at once could trip over each other's server-side state.
-- The Action installs its dependencies and the Chromium headless shell on every run. In this repository's self-demo the whole step takes about 30 seconds, most of it `apt` installing Chromium's system libraries. I tried caching the browser download and it saved under a second, so there is no cache.
+- The Action installs its dependencies and the Chromium headless shell on every run. In this repository's self-demo the whole step takes 30 to 45 seconds, and 10 to 17 of those are `apt` installing Chromium's system libraries. I tried caching the browser download and it saved under a second, so there is no cache.
 - Journey steps are deliberately small. There are no conditionals, loops, or file uploads. If you need those you want Playwright Test, and this can sit next to it.
 
 ## Paid pilots
