@@ -424,6 +424,7 @@ async function checkRoute(run, routePath) {
     await loadAndSettle(page, url, run);
     await page.screenshot({ path: shotPath, fullPage: true });
 
+    /** @type {number | null} */
     let mismatch = null;
     if (run.enableDiffs && baselinePath && (await fileExists(baselinePath))) {
       const compared = await compareToBaseline({
