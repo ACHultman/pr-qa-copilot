@@ -209,6 +209,8 @@ async function fetchPrReport({ repo, prNumber, token = '', fetchImpl = fetch, si
     /** @type {unknown} */
     const comments = await response.json();
     if (!Array.isArray(comments)) throw new Error('GitHub returned an unexpected response body.');
+    // An array from this endpoint is a list of comments; the fields read below
+    // are all treated as possibly missing or malformed.
     for (const comment of /** @type {GitHubComment[]} */ (comments)) {
       if (!isReportComment(comment.body)) continue;
       if (!newest || Date.parse(comment.updated_at) >= Date.parse(newest.updated_at)) newest = comment;

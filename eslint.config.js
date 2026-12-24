@@ -31,7 +31,6 @@ module.exports = [
       'prefer-promise-reject-errors': 'error',
       'no-promise-executor-return': 'error',
       'no-return-assign': 'error',
-      'no-template-curly-in-string': 'off', // journeys use literal "${NAME}" placeholders
       'no-constant-condition': ['error', { checkLoops: false }],
       // A new Error that replaces a caught one must keep it as `cause`.
       'preserve-caught-error': 'error',
