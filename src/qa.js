@@ -6,7 +6,6 @@
 
 const path = require('path');
 const fsp = require('fs/promises');
-const pixelmatch = require('pixelmatch');
 const { PNG } = require('pngjs');
 
 const { safeFileStem, parseJourneyConfig, resolveJourneyValue } = require('./lib');
@@ -283,11 +282,32 @@ async function runJourneyStep(page, step, environment = process.env) {
 }
 
 /**
+ * pixelmatch has been an ES module since version 6. `import()` loads it from
+ * CommonJS on every Node this package supports; `require()` of an ES module
+ * needs Node 20.19 or later. Loaded once, on the first comparison.
+ *
+ * @type {Promise<typeof import('pixelmatch').default> | undefined}
+ */
+let pixelmatchLoading;
+
+function loadPixelmatch() {
+  pixelmatchLoading ??= import('pixelmatch').then((module) => module.default);
+  return pixelmatchLoading;
+}
+
+// How far apart two pixels must be to count, on pixelmatch's scale of 0 (any
+// difference) to 1 (black against white). pixelmatch 8 measures the distance
+// in OKLab, which is closer to what an eye sees than the YIQ measure before
+// it. tests/visual-diff.test.js pins what this value does and does not flag.
+const DIFF_THRESHOLD = 0.12;
+
+/**
  * @param {object} images
  * @param {PNG} images.baseline
  * @param {PNG} images.shot
  */
-function compareToBaseline({ baseline, shot }) {
+async function compareToBaseline({ baseline, shot }) {
+  const pixelmatch = await loadPixelmatch();
   const width = Math.min(baseline.width, shot.width);
   const height = Math.min(baseline.height, shot.height);
 
@@ -299,7 +319,7 @@ function compareToBaseline({ baseline, shot }) {
   PNG.bitblt(shot, b, 0, 0, width, height, 0, 0);
 
   const diff = new PNG({ width, height });
-  const diffPixels = pixelmatch(a.data, b.data, diff.data, width, height, { threshold: 0.12 });
+  const diffPixels = pixelmatch(a.data, b.data, diff.data, width, height, { threshold: DIFF_THRESHOLD });
   return { mismatch: diffPixels / (width * height), diff };
 }
 
@@ -406,7 +426,7 @@ async function checkRoute(run, routePath) {
 
     let mismatch = null;
     if (run.enableDiffs && baselinePath && (await fileExists(baselinePath))) {
-      const compared = compareToBaseline({
+      const compared = await compareToBaseline({
         baseline: await readPng(baselinePath),
         shot: await readPng(shotPath),
       });
@@ -667,6 +687,7 @@ module.exports = {
   runJourneyStep,
   loadJourneys,
   countIssues,
+  compareToBaseline,
   clampConcurrency,
   attachRuntimeIssueCollector,
 };
