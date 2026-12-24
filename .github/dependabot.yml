@@ -4,23 +4,39 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
     open-pull-requests-limit: 5
     groups:
       # Minor and patch bumps arrive as one PR; majors stay separate so each
       # gets read.
       minor-and-patch:
         update-types: ["minor", "patch"]
+    ignore:
+      # The types stay on the oldest Node in `engines`, so the checker rejects
+      # APIs that version lacks (CONTRIBUTING.md). Raise both together.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # openai 7 requires Node 22; `engines` here is >=20. Remove this when
+      # the floor moves.
+      - dependency-name: "openai"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "npm"
     directory: "/licensing"
     schedule:
       interval: "weekly"
+      day: "monday"
     open-pull-requests-limit: 5
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
 
+  # Covers .github/workflows and the composite action in action.yml.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+    groups:
+      actions:
+        patterns: ["*"]
