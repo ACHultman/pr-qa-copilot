@@ -46,6 +46,63 @@ function parseVerdict(body) {
   return { passed: null, issueCount: null, baseUrl };
 }
 
+/**
+ * True for a comment this Action wrote. Every release has put the marker at
+ * the very start of the body, so that is what is matched: a comment that only
+ * mentions the marker somewhere (a quote, a bug report) is not ours.
+ */
+function isReportComment(body) {
+  return String(body || '').trimStart().startsWith(COMMENT_MARKER);
+}
+
+/**
+ * Creates the report comment, or updates the one already on the pull request.
+ *
+ * The comment is recognised by its marker alone. Who wrote it is deliberately
+ * not checked: github_token may be the workflow token (author type "Bot"), a
+ * personal access token (type "User"), or a GitHub App, and a check on any one
+ * of those posts a fresh comment on every run for the others.
+ *
+ * The newest matching comment is updated. If the token is not allowed to edit
+ * it (a comment left by a different identity), the next newest is tried, and
+ * a new comment is created only when none can be edited.
+ */
+async function upsertComment({ octokit, owner, repo, prNumber, body }) {
+  const fullBody = `${COMMENT_MARKER}\n${body}`;
+
+  const comments = await octokit.paginate(octokit.rest.issues.listComments, {
+    owner,
+    repo,
+    issue_number: prNumber,
+    per_page: 100,
+  });
+
+  // listComments returns oldest first.
+  const candidates = comments.filter((comment) => isReportComment(comment.body)).reverse();
+  for (const candidate of candidates) {
+    try {
+      await octokit.rest.issues.updateComment({
+        owner,
+        repo,
+        comment_id: candidate.id,
+        body: fullBody,
+      });
+      return { mode: 'updated', commentId: candidate.id };
+    } catch (error) {
+      // 403: not ours to edit. 404: deleted since it was listed.
+      if (error?.status !== 403 && error?.status !== 404) throw error;
+    }
+  }
+
+  const created = await octokit.rest.issues.createComment({
+    owner,
+    repo,
+    issue_number: prNumber,
+    body: fullBody,
+  });
+  return { mode: 'created', commentId: created.data.id };
+}
+
 function stripHidden(body) {
   return String(body || '')
     .replace(SUMMARY_PATTERN, '')
@@ -88,7 +145,7 @@ async function fetchPrReport({ repo, prNumber, token = '', fetchImpl = fetch, si
     const comments = await response.json();
     if (!Array.isArray(comments)) throw new Error('GitHub returned an unexpected response body.');
     for (const comment of comments) {
-      if (!String(comment.body || '').includes(COMMENT_MARKER)) continue;
+      if (!isReportComment(comment.body)) continue;
       if (!newest || Date.parse(comment.updated_at) >= Date.parse(newest.updated_at)) newest = comment;
     }
     if (comments.length < 100) break;
@@ -116,6 +173,8 @@ async function fetchPrReport({ repo, prNumber, token = '', fetchImpl = fetch, si
 
 module.exports = {
   COMMENT_MARKER,
+  isReportComment,
+  upsertComment,
   embedSummary,
   extractSummary,
   parseVerdict,

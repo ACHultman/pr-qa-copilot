@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 
 const {
   COMMENT_MARKER,
+  isReportComment,
+  upsertComment,
   embedSummary,
   extractSummary,
   parseVerdict,
@@ -161,4 +163,100 @@ test('fetchPrReport reports a missing comment and explains GitHub failures', asy
     fetchPrReport({ repo: 'acme/app', prNumber: 7, token: 't', fetchImpl: async () => jsonResponse(403, {}) }),
     /rate limit/,
   );
+});
+
+/** A stand-in for the three Octokit calls upsertComment makes. */
+function fakeOctokit(existing, { uneditable = [] } = {}) {
+  const calls = [];
+  const listComments = () => {};
+  return {
+    calls,
+    paginate: async (method, params) => {
+      assert.equal(method, listComments);
+      calls.push(['list', params.issue_number]);
+      return existing;
+    },
+    rest: {
+      issues: {
+        listComments,
+        updateComment: async ({ comment_id, body }) => {
+          calls.push(['update', comment_id]);
+          if (uneditable.includes(comment_id)) {
+            throw Object.assign(new Error('Resource not accessible'), { status: 403 });
+          }
+          return { data: { id: comment_id, body } };
+        },
+        createComment: async ({ body }) => {
+          calls.push(['create', body.split('\n')[0]]);
+          return { data: { id: 999, body } };
+        },
+      },
+    },
+  };
+}
+
+const target = { owner: 'acme', repo: 'app', prNumber: 7, body: 'report' };
+
+test('upsertComment creates the comment when the pull request has none', async () => {
+  const octokit = fakeOctokit([{ id: 1, body: 'LGTM', user: { type: 'User' } }]);
+  assert.deepEqual(await upsertComment({ octokit, ...target }), { mode: 'created', commentId: 999 });
+  assert.deepEqual(octokit.calls, [['list', 7], ['create', COMMENT_MARKER]]);
+});
+
+test('upsertComment updates its comment whoever the token belongs to', async () => {
+  // The bug: only author type "Bot" matched, so a personal access token (type
+  // "User") never found its own comment and posted a new one on every run.
+  for (const type of ['Bot', 'User', 'Organization']) {
+    const octokit = fakeOctokit([
+      { id: 1, body: 'LGTM', user: { type: 'User' } },
+      { id: 2, body: `${COMMENT_MARKER}\n## PR QA Copilot`, user: { type } },
+    ]);
+    assert.deepEqual(await upsertComment({ octokit, ...target }), { mode: 'updated', commentId: 2 });
+    assert.deepEqual(octokit.calls, [['list', 7], ['update', 2]], `author type ${type}`);
+  }
+});
+
+test('upsertComment recognises comments written by every earlier release', async () => {
+  // v0.1.0 through v0.5.2 wrote the marker, a newline, then the heading, with
+  // no embedded summary.
+  const octokit = fakeOctokit([
+    { id: 5, body: '<!-- pr-qa-copilot -->\n## PR QA Copilot\n\n**No QA issues detected.**', user: { type: 'Bot' } },
+  ]);
+  assert.equal((await upsertComment({ octokit, ...target })).mode, 'updated');
+});
+
+test('upsertComment updates the newest report when earlier runs left duplicates', async () => {
+  const octokit = fakeOctokit([
+    { id: 2, body: `${COMMENT_MARKER}\nfirst`, user: { type: 'Bot' } },
+    { id: 3, body: `${COMMENT_MARKER}\nsecond`, user: { type: 'User' } },
+    { id: 4, body: `${COMMENT_MARKER}\nthird`, user: { type: 'User' } },
+  ]);
+  assert.deepEqual(await upsertComment({ octokit, ...target }), { mode: 'updated', commentId: 4 });
+});
+
+test('upsertComment ignores a comment that only quotes the marker', async () => {
+  const octokit = fakeOctokit([
+    { id: 2, body: `Why does the bot comment start with \`${COMMENT_MARKER}\`?`, user: { type: 'User' } },
+  ]);
+  assert.equal((await upsertComment({ octokit, ...target })).mode, 'created');
+});
+
+test('upsertComment falls back when the token may not edit the comment it found', async () => {
+  const older = { id: 2, body: `${COMMENT_MARKER}\nours`, user: { type: 'Bot' } };
+  const newer = { id: 3, body: `${COMMENT_MARKER}\nsomeone else's token`, user: { type: 'User' } };
+
+  const one = fakeOctokit([older, newer], { uneditable: [3] });
+  assert.deepEqual(await upsertComment({ octokit: one, ...target }), { mode: 'updated', commentId: 2 });
+  assert.deepEqual(one.calls, [['list', 7], ['update', 3], ['update', 2]]);
+
+  const none = fakeOctokit([older, newer], { uneditable: [2, 3] });
+  assert.deepEqual(await upsertComment({ octokit: none, ...target }), { mode: 'created', commentId: 999 });
+});
+
+test('upsertComment does not hide failures that are not about permissions', async () => {
+  const octokit = fakeOctokit([{ id: 2, body: `${COMMENT_MARKER}\nours`, user: { type: 'Bot' } }]);
+  octokit.rest.issues.updateComment = async () => {
+    throw Object.assign(new Error('Server Error'), { status: 500 });
+  };
+  await assert.rejects(upsertComment({ octokit, ...target }), /Server Error/);
 });

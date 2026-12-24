@@ -14,7 +14,7 @@ const {
 const { normalizeHttpUrl, parsePreviewWaitSeconds, discoverPreviewUrl } = require('./preview');
 const { buildVercelRequestHeaders } = require('./request-headers');
 const { runQA, runJourneyStep, loadJourneys } = require('./qa');
-const { COMMENT_MARKER, embedSummary } = require('./pr-comment');
+const { COMMENT_MARKER, embedSummary, upsertComment } = require('./pr-comment');
 
 let core;
 let github;
@@ -139,38 +139,6 @@ ${diffText}
   const llmMarkdown = resp.choices?.[0]?.message?.content || '';
 
   return { mode: 'openai', deterministic, llmMarkdown };
-}
-
-async function upsertComment({ octokit, owner, repo, prNumber, body }) {
-  const fullBody = `${COMMENT_MARKER}\n${body}`;
-
-  const comments = await octokit.paginate(octokit.rest.issues.listComments, {
-    owner,
-    repo,
-    issue_number: prNumber,
-    per_page: 100,
-  });
-
-  const existing = comments.find((c) => (c.body || '').includes(COMMENT_MARKER) && c.user && c.user.type === 'Bot');
-
-  if (existing) {
-    await octokit.rest.issues.updateComment({
-      owner,
-      repo,
-      comment_id: existing.id,
-      body: fullBody,
-    });
-    return { mode: 'updated', commentId: existing.id };
-  }
-
-  const created = await octokit.rest.issues.createComment({
-    owner,
-    repo,
-    issue_number: prNumber,
-    body: fullBody,
-  });
-
-  return { mode: 'created', commentId: created.data.id };
 }
 
 async function main() {
