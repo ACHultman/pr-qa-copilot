@@ -15,6 +15,7 @@ const { normalizeHttpUrl, parsePreviewWaitSeconds, discoverPreviewUrl } = requir
 const { buildVercelRequestHeaders } = require('./request-headers');
 const { runQA, runJourneyStep, loadJourneys } = require('./qa');
 const { COMMENT_MARKER, embedSummary, upsertComment } = require('./pr-comment');
+const { validateLicense, describeLicense } = require('./license');
 
 let core;
 let github;
@@ -38,25 +39,6 @@ function buildRunUrl(owner, repo) {
   const runId = process.env.GITHUB_RUN_ID;
   if (!runId) return null;
   return `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
-}
-
-async function validateLicense({ licenseKey, licenseServerUrl }) {
-  if (!licenseKey) return { valid: false, reason: 'missing' };
-
-  const base = (licenseServerUrl || '').replace(/\/$/, '');
-  if (!base) return { valid: false, reason: 'no_server_url' };
-
-  try {
-    const url = `${base}/api/validate?key=${encodeURIComponent(licenseKey)}`;
-    const res = await fetch(url, { method: 'GET' });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data && data.valid) {
-      return { valid: true, plan: data.plan || 'pro' };
-    }
-    return { valid: false, reason: data?.error || 'invalid' };
-  } catch {
-    return { valid: false, reason: 'validate_failed' };
-  }
 }
 
 async function summarizePR({ octokit, owner, repo, prNumber, openaiApiKey, openaiModel, maxDiffChars }) {
@@ -234,8 +216,11 @@ async function main() {
   const licenseKey = core.getInput('license_key') || '';
   const licenseServerUrl =
     core.getInput('license_server_url') || 'https://pr-qa-copilot.vercel.app';
+  if (licenseKey) core.setSecret(licenseKey);
   const license = await validateLicense({ licenseKey, licenseServerUrl });
-  const enableDiffs = Boolean(license.valid);
+  const licenseMessage = describeLicense(license, licenseServerUrl);
+  if (licenseMessage.log) core[licenseMessage.level](licenseMessage.log);
+  const enableDiffs = license.status === 'valid';
 
   const summary = prNumber
     ? await summarizePR({
@@ -291,13 +276,7 @@ async function main() {
   const visualMd = renderVisualMarkdown(visual.results);
   const journeyMd = renderJourneyMarkdown(visual.journeys);
 
-  const licenseNotice = enableDiffs
-    ? ''
-    : `
-
----
-
-> Visual diffs are disabled. Runtime QA and screenshots still ran; add a valid \`license_key\` to compare against committed baselines.`;
+  const licenseNotice = licenseMessage.notice ? `\n\n---\n\n> ${licenseMessage.notice}` : '';
 
   const deterministic = summary.deterministic;
   const deterministicMd = `### PR Summary (deterministic)\n\n- **Title:** ${deterministic.title}\n- **Author:** @${deterministic.author}\n- **Files:** ${deterministic.changedFiles}\n- **Add/Delete:** +${deterministic.additions} / -${deterministic.deletions}\n\nTop files:\n${deterministic.files
