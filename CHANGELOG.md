@@ -2,7 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 0.6.0
+
+No inputs or outputs were removed or renamed, so a workflow pinned to `@v0` keeps working without edits. Three things behave differently and are worth knowing before the next run:
+
+- Each route now starts with clean cookies and storage, and routes load three at a time. If a route only worked because an earlier one had left state behind, it will now fail. Sign in with a journey instead, or set `concurrency: 1` if the preview cannot take parallel loads.
+- With a personal access token as `github_token`, the Action now updates its one comment instead of adding a new one on each run.
+- Pixel diff percentages can move slightly for the same screenshots, because `pixelmatch` 8 measures colour difference differently.
+
+Everything in this release:
+
 - Added an MCP server (`bin/pr-qa-copilot-mcp.js`, stdio) with `run_qa`, `get_qa_report`, and `get_pr_qa_report`, so a coding agent can run the same checks locally
 - Extracted the browser engine into `src/qa.js`; the Action and the MCP server both call it
 - PR comments now embed a machine-readable copy of the report in a hidden HTML comment

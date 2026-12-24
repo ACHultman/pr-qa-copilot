@@ -91,7 +91,7 @@ Base URL: `http://127.0.0.1:4173`
 | `auto_paths` | `true` | Add static Next.js routes changed by the PR |
 | `viewport` | `1280x720` | `WIDTHxHEIGHT` |
 | `wait_after_load_ms` | `750` | Settle time before checks and the screenshot, max 10000 |
-| `concurrency` | `3` | Routes loaded at once, 1 to 8. Journeys always run one at a time. On `main`, not in a release yet |
+| `concurrency` | `3` | Routes loaded at once, 1 to 8. Journeys always run one at a time |
 | `ignore_console_patterns` | | Newline-separated regexes for console errors you expect |
 | `fail_on_issues` | `false` | Fail the check when issues are found. The report is still posted |
 | `artifact_name` | `pr-qa-copilot` | |
@@ -268,7 +268,7 @@ This is `npm run mcp:smoke`, which starts the server, connects the SDK client ov
 
 That is the `get_qa_report` output with `failures_only: true`, reformatted to fit. The passing route and the passing sign-in journey are in the full report.
 
-`get_pr_qa_report` returns per-route and per-journey detail for comments written by this version of the Action or later, which embed the report as a hidden block. For older comments it returns the verdict, the tested URL, and the comment's markdown, and says so in `detail`.
+`get_pr_qa_report` returns per-route and per-journey detail for comments written by v0.6.0 of the Action or later, which embed the report as a hidden block. For older comments it returns the verdict, the tested URL, and the comment's markdown, and says so in `detail`.
 
 ## How it is put together
 

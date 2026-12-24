@@ -31,6 +31,17 @@ The source is plain CommonJS with JSDoc types, and `tsc` checks it under `strict
 - Tests are checked too (`tests/tsconfig.json`) with `noImplicitAny` off, so an inline fake does not need annotations. `fake()` in `tests/helpers.js` marks a deliberately partial stand-in.
 - `@types/node` stays on the oldest Node the package supports (`engines` in `package.json`), so the checker rejects APIs that version does not have.
 
+## Releasing
+
+The Action runs from source, so a release is a tag on a commit of `main`. There is no build to publish.
+
+1. Open a pull request named `Release vX.Y.Z` that sets the version in `package.json` and `package-lock.json` and moves the changelog entries under a `## X.Y.Z` heading.
+2. Merge it when CI is green.
+3. Tag the merge commit with an annotated tag `vX.Y.Z` and create a GitHub Release from it. Version tags are never moved. If a release is wrong, fix it in a new patch release.
+4. Move the major tag to the same commit: `git tag -fa v0 -m vX.Y.Z vX.Y.Z^{}` then `git push --force origin v0`. `v0` is the only tag that moves, and it always points at the latest `0.x` release. Workflows pin `ACHultman/pr-qa-copilot@v0`.
+
+Removing or renaming an input or output, or changing a default in a way that makes an existing workflow fail, is a breaking change and waits for the next major tag. While the version is `0.x`, anything else goes out as a minor or a patch.
+
 ## What we care about
 - Deterministic output (stable PR comments)
 - Low flake rate in Playwright (timeouts, waits, retries)
