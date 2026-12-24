@@ -1,5 +1,7 @@
 # PR QA Copilot
 
+[![CI](https://github.com/ACHultman/pr-qa-copilot/actions/workflows/ci.yml/badge.svg)](https://github.com/ACHultman/pr-qa-copilot/actions/workflows/ci.yml)
+
 Browser QA for preview deployments. It opens the preview in headless Chromium, loads the routes you care about, runs your critical journeys (sign in, check out, whatever must not break), and reports what failed with screenshots.
 
 It runs two ways over the same engine:
@@ -38,6 +40,7 @@ jobs:
 
       - uses: ACHultman/pr-qa-copilot@v0
         with:
+          github_token: ${{ github.token }}
           paths: |
             /
             /pricing
@@ -88,7 +91,7 @@ Base URL: `http://127.0.0.1:4173`
 | `auto_paths` | `true` | Add static Next.js routes changed by the PR |
 | `viewport` | `1280x720` | `WIDTHxHEIGHT` |
 | `wait_after_load_ms` | `750` | Settle time before checks and the screenshot, max 10000 |
-| `concurrency` | `3` | Routes loaded at once, 1 to 8. Journeys always run one at a time |
+| `concurrency` | `3` | Routes loaded at once, 1 to 8. Journeys always run one at a time. On `main`, not in a release yet |
 | `ignore_console_patterns` | | Newline-separated regexes for console errors you expect |
 | `fail_on_issues` | `false` | Fail the check when issues are found. The report is still posted |
 | `artifact_name` | `pr-qa-copilot` | |
@@ -309,7 +312,7 @@ npm run bench                     # time the fixture site at several route concu
 - Chromium only, one viewport per run.
 - Route inference understands Next.js `app/` and `pages/` and skips dynamic segments.
 - Routes load three at a time by default. Journeys run one at a time, because they sign in and submit forms and two at once could trip over each other's server-side state.
-- The Action installs its dependencies and the Chromium headless shell on every run. In this repository's self-demo the whole step takes 30 to 45 seconds, and 10 to 17 of those are `apt` installing Chromium's system libraries. I tried caching the browser download and it saved under a second, so there is no cache.
+- The Action installs its dependencies and the Chromium headless shell on every run. In this repository's self-demo the whole step takes 25 to 45 seconds, and 10 to 17 of those are `apt` installing Chromium's system libraries. I tried caching the browser download and it saved under a second, so there is no cache.
 - Journey steps are deliberately small. There are no conditionals, loops, or file uploads. If you need those you want Playwright Test, and this can sit next to it.
 
 ## Paid pilots
@@ -318,6 +321,6 @@ The Action and the MCP server are MIT licensed and free to use. I also set this 
 
 Adam Hultman, adam@hultman.dev
 
-## License
+## Licence
 
 MIT. See [`CHANGELOG.md`](./CHANGELOG.md) and [`CONTRIBUTING.md`](./CONTRIBUTING.md).
