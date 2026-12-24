@@ -1,14 +1,13 @@
 {
   "journeys": [
     {
-      "name": "Example homepage content",
-      "startPath": "/",
+      "name": "Sign in and reach the account page",
+      "startPath": "/login",
       "steps": [
-        {
-          "action": "expectText",
-          "selector": "h1",
-          "value": "Example Domain"
-        }
+        { "action": "fill", "selector": "#email", "value": "${QA_EMAIL}" },
+        { "action": "click", "selector": "button[type=submit]" },
+        { "action": "expectUrl", "value": "/account?user=qa%40example.com" },
+        { "action": "expectText", "selector": "#who", "value": "Signed in as qa@example.com" }
       ]
     }
   ]

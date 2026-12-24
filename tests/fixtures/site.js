@@ -1,0 +1,80 @@
+/**
+ * A small site with one healthy page, one sign-in flow, and one page that is
+ * broken in every way the engine reports. Used by the integration tests, by
+ * scripts/mcp-smoke.js, and by the self-demo workflow.
+ *
+ *   PORT=4173 node tests/fixtures/site.js
+ */
+
+const http = require('http');
+
+const page = (title, body) =>
+  `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body>${body}</body></html>`;
+
+const routes = {
+  '/': () => page('Home', '<main><h1>Fixture home</h1><a href="/login">Sign in</a></main>'),
+  '/login': () =>
+    page(
+      'Sign in',
+      `<main><h1>Sign in</h1>
+       <form onsubmit="event.preventDefault(); location.href = '/account?user=' + encodeURIComponent(document.querySelector('#email').value)">
+         <input id="email" type="email" required>
+         <button type="submit">Continue</button>
+       </form></main>`,
+    ),
+  '/account': (url) =>
+    page('Account', `<main><h1>Account</h1><p id="who">Signed in as ${url.searchParams.get('user') || 'nobody'}</p></main>`),
+  '/broken': () =>
+    page(
+      'Broken',
+      `<main><h1>Broken page</h1><p id="status">Loading</p></main>
+       <script>
+         console.error('checkout widget failed to mount');
+         fetch('/api/cart').then(() => { throw new Error('cart total is undefined'); });
+       </script>`,
+    ),
+  // Accepts the connection and never answers. Used to test cancellation.
+  '/slow': () => null,
+};
+
+function startFixtureSite({ port = 0 } = {}) {
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://fixture');
+    if (url.pathname === '/api/cart') {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      res.end('{"error":"boom"}');
+      return;
+    }
+    const render = routes[url.pathname];
+    if (!render) {
+      res.writeHead(404, { 'content-type': 'text/html' });
+      res.end(page('Not found', '<h1>Not found</h1>'));
+      return;
+    }
+    const html = render(url);
+    if (html === null) return; // /slow never answers
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(html);
+  });
+
+  return new Promise((resolve) => {
+    server.listen(port, '127.0.0.1', () => {
+      resolve({
+        url: `http://127.0.0.1:${server.address().port}`,
+        close: () =>
+          new Promise((done) => {
+            server.closeAllConnections();
+            server.close(done);
+          }),
+      });
+    });
+  });
+}
+
+module.exports = { startFixtureSite };
+
+if (require.main === module) {
+  startFixtureSite({ port: Number(process.env.PORT) || 4173 }).then((site) => {
+    console.log(`Fixture site listening on ${site.url}`);
+  });
+}

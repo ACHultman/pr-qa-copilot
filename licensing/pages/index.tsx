@@ -107,7 +107,7 @@ export default function Home() {
 
             <article className="feature featureAccent">
               <h3>One verdict. Evidence when it fails.</h3>
-              <p>Each run stores route screenshots, journey final states, issue details, visual diffs, and a browsable HTML gallery. Begin in reporting mode, then block merges when the signal is clean.</p>
+              <p>Each run stores route screenshots, journey final states, issue details, and a browsable HTML gallery. Pixel diffs against committed baselines need a license key. Begin in reporting mode, then block merges when the signal is clean.</p>
             </article>
           </div>
         </section>
@@ -188,7 +188,7 @@ export default function Home() {
             </article>
             <article>
               <h3>What about authenticated pages?</h3>
-              <p>We wire in a test account, stored session, or token strategy during onboarding.</p>
+              <p>Journeys sign in through your login form with a dedicated test account. Credentials come from GitHub Actions secrets, never from the journey file. Stored sessions and token injection are not supported yet.</p>
             </article>
             <article>
               <h3>Can it reach private previews?</h3>

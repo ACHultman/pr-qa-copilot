@@ -26,3 +26,9 @@ jobs:
 
       - name: Typecheck (light)
         run: npm run typecheck
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Integration tests (real browser, MCP server over stdio)
+        run: npm run test:integration

@@ -38,6 +38,9 @@ function inferPathsFromFiles(files) {
 
   for (const file of files || []) {
     const filename = typeof file === 'string' ? file : file?.filename;
+    // A deleted page has no route left to test; visiting it would report a 404
+    // the PR caused on purpose.
+    if (typeof file === 'object' && file?.status === 'removed') continue;
     if (!filename || /(?:^|\/)api\//.test(filename)) continue;
 
     let route = null;
@@ -234,7 +237,7 @@ function renderJourneyMarkdown(results) {
       const name = String(result.name || '').replace(/\r?\n/g, ' ').replaceAll('|', '\\|');
       const failure = result.error
         ? normalizeVisibleText(result.error).replaceAll('|', '\\|').slice(0, 240)
-        : '—';
+        : 'None';
       return `| ${name} | **${result.status}** | ${steps}/${result.stepCount} | ${issues || 'None'} | ${failure} |`;
     })
     .join('\n');

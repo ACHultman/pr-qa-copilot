@@ -7,8 +7,9 @@ branding:
 
 inputs:
   github_token:
-    description: "GitHub token used to comment on PRs (defaults to github.token)."
-    required: true
+    description: "GitHub token used to read deployments and comment on PRs."
+    required: false
+    default: ${{ github.token }}
   base_url:
     description: "Optional preview/staging URL override. By default, discovers the PR head's successful GitHub deployment."
     required: false
