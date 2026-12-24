@@ -13,10 +13,11 @@
   "scripts": {
     "test": "node --test \"tests/*.test.js\"",
     "test:integration": "node --test \"tests/integration/*.test.js\"",
-    "mcp": "node bin/pr-qa-copilot-mcp.js",
-    "mcp:smoke": "node scripts/mcp-smoke.js",
+    "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc -p tsconfig.json && tsc -p tests/tsconfig.json",
-    "bench": "node scripts/bench.js"
+    "bench": "node scripts/bench.js",
+    "mcp": "node bin/pr-qa-copilot-mcp.js",
+    "mcp:smoke": "node scripts/mcp-smoke.js"
   },
   "dependencies": {
     "@actions/core": "^3.0.1",
@@ -29,10 +30,13 @@
     "zod": "^4.2.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^20.11.30",
     "@types/pixelmatch": "^5.2.6",
     "@types/pngjs": "^6.0.5",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
     "typescript": "^5.5.4"
   }
 }

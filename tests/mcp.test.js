@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const os = require('os');
 const path = require('path');
 const fsp = require('fs/promises');
+const { setImmediate: nextTurn } = require('node:timers/promises');
 const { Client, InMemoryTransport } = require('@modelcontextprotocol/client');
 
 const { createServer, journeyEnvironment, newRunId } = require('../src/mcp/server');
@@ -181,7 +182,7 @@ test('run_qa reports progress when the client asks for it', async (t) => {
   const engine = fakeEngine(async (options) => {
     options.onProgress({ completed: 1, total: 2, label: '/' });
     options.onProgress({ completed: 2, total: 2, label: '/pricing' });
-    await new Promise((resolve) => setImmediate(resolve));
+    await nextTurn();
   });
   const { client } = await connect(t, engine);
   const updates = [];

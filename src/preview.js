@@ -2,6 +2,8 @@
  * Resolve a browser-safe preview URL from GitHub deployment statuses.
  */
 
+const { setTimeout: defaultSleep } = require('node:timers/promises');
+
 /**
  * @typedef {import('./types').Deployment} Deployment
  * @typedef {import('./types').DeploymentStatus} DeploymentStatus
@@ -119,7 +121,7 @@ async function discoverPreviewUrl({
   sha,
   waitSeconds = 300,
   pollIntervalMs = 5_000,
-  sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+  sleep = defaultSleep,
   now = () => Date.now(),
   log = () => {},
 }) {
