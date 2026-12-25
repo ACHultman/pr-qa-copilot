@@ -390,6 +390,18 @@ async function loadAndSettle(page, url, run) {
 }
 
 /**
+ * Where a route path or a journey's startPath lives under the base URL. The
+ * path is appended, not resolved against the origin, so a base URL with a
+ * sub-path (a GitHub Pages project site) keeps it.
+ *
+ * @param {string} baseUrl
+ * @param {string} targetPath begins with "/"
+ */
+function targetUrl(baseUrl, targetPath) {
+  return baseUrl.replace(/\/$/, '') + targetPath;
+}
+
+/**
  * Loads one route and reports what went wrong on it.
  *
  * @param {RunContext} run
@@ -397,7 +409,7 @@ async function loadAndSettle(page, url, run) {
  * @returns {Promise<RouteResult | undefined>} undefined when the run was aborted first
  */
 async function checkRoute(run, routePath) {
-  const url = run.baseUrl.replace(/\/$/, '') + routePath;
+  const url = targetUrl(run.baseUrl, routePath);
   const stem = safeFileStem(routePath);
   const shotPath = path.join(run.outDir, 'screenshots', `${stem}.png`);
   const baselinePath = run.baselineDir ? path.join(run.baselineDir, `${stem}.png`) : null;
@@ -492,7 +504,7 @@ async function runJourney(run, journey, index) {
   const stepCount = journey.steps.length;
 
   try {
-    await loadAndSettle(page, new URL(journey.startPath, run.baseUrl).toString(), run);
+    await loadAndSettle(page, targetUrl(run.baseUrl, journey.startPath), run);
     reachedSteps = true;
 
     for (const step of journey.steps) {
@@ -690,5 +702,6 @@ module.exports = {
   countIssues,
   compareToBaseline,
   clampConcurrency,
+  targetUrl,
   attachRuntimeIssueCollector,
 };
