@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 0.6.1
 
 - Fixed: a journey's `startPath` was resolved against the origin of `base_url`, while routes were appended to the whole of it. With a `base_url` that has a sub-path, such as a GitHub Pages project site at `https://user.github.io/repo`, routes loaded `/repo/login` and a journey starting at `/login` opened `https://user.github.io/login`. Both are now appended to `base_url`. If you had worked around this by writing the sub-path into `startPath`, take it out. `expectUrl` is unchanged and still compares the full path the browser is on, sub-path included
 

@@ -1,6 +1,6 @@
 {
   "name": "pr-qa-copilot",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "Browser QA for preview deployments: critical journeys, runtime errors, and screenshots, as a GitHub Action and an MCP server",
   "main": "src/run.js",
