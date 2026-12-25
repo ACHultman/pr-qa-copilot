@@ -74,6 +74,48 @@ test('a healthy route and a completed journey pass and leave evidence on disk', 
   assert.deepEqual(JSON.parse(await fsp.readFile(path.join(outDir, 'summary.json'), 'utf8')), summary);
 });
 
+test('a base URL with a sub-path resolves routes and journey start paths the same way', async () => {
+  // A GitHub Pages project site: everything lives under /repo, the origin root is a 404.
+  const pages = await startFixtureSite({ basePath: '/repo' });
+  try {
+    for (const baseUrl of [pages.url, `${pages.url}/`]) {
+      const { summary } = await run(`sub-path${baseUrl.endsWith('/') ? '-slash' : ''}`, {
+        baseUrl,
+        paths: ['/', '/login'],
+        journeys: parseJourneyConfig({
+          journeys: [
+            {
+              name: 'Sign in',
+              startPath: '/login',
+              steps: [
+                { action: 'fill', selector: '#email', value: 'qa@example.com' },
+                { action: 'click', selector: 'button[type=submit]' },
+                { action: 'expectText', selector: '#who', value: 'Signed in as qa@example.com' },
+              ],
+            },
+          ],
+        }),
+      });
+
+      assert.deepEqual(
+        summary.results.map((result) => [result.url, result.status]),
+        [
+          [`${pages.url}/`, 'PASSED'],
+          [`${pages.url}/login`, 'PASSED'],
+        ],
+      );
+      const [journey] = summary.journeys;
+      assert.equal(journey.error, undefined);
+      assert.deepEqual(
+        { status: journey.status, steps: journey.stepsCompleted },
+        { status: 'PASSED', steps: 3 },
+      );
+    }
+  } finally {
+    await pages.close();
+  }
+});
+
 test('a broken page reports its console error, uncaught exception, and failed API call', async () => {
   const { summary } = await run('broken', { paths: ['/broken', '/missing'] });
   const [broken, missing] = summary.results;

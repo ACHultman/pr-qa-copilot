@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { clampConcurrency, countIssues, DEFAULT_CONCURRENCY, MAX_CONCURRENCY } = require('../src/qa');
+const { clampConcurrency, countIssues, targetUrl, DEFAULT_CONCURRENCY, MAX_CONCURRENCY } = require('../src/qa');
 
 test('clampConcurrency keeps a sane number and falls back to the default for anything else', () => {
   assert.equal(clampConcurrency('1'), 1);
@@ -31,4 +31,12 @@ test('countIssues counts each runtime issue and each outright error once', () =>
     }),
     5,
   );
+});
+
+test('targetUrl appends the path to the base URL, keeping any sub-path', () => {
+  assert.equal(targetUrl('https://preview.example', '/login'), 'https://preview.example/login');
+  assert.equal(targetUrl('https://preview.example/', '/'), 'https://preview.example/');
+  assert.equal(targetUrl('https://user.github.io/repo', '/login'), 'https://user.github.io/repo/login');
+  assert.equal(targetUrl('https://user.github.io/repo/', '/login?next=%2F#form'), 'https://user.github.io/repo/login?next=%2F#form');
+  assert.equal(targetUrl('https://user.github.io/repo', '/'), 'https://user.github.io/repo/');
 });

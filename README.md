@@ -126,7 +126,7 @@ A journey is a start path and a list of steps. Keep them in the repository and p
 }
 ```
 
-Actions: `click`, `fill`, `check`, `select`, `press`, `waitFor`, `expectText`, `expectUrl`. Selectors are Playwright selectors. `expectUrl` compares the exact path, query, and hash. Each step waits up to 10 seconds; set `timeoutMs` (1000 to 30000) to change that. A file holds at most 10 journeys of 30 steps each. A journey stops at its first failing step and the report names it.
+Actions: `click`, `fill`, `check`, `select`, `press`, `waitFor`, `expectText`, `expectUrl`. Selectors are Playwright selectors. `startPath` is appended to the base URL the same way a route is, so with a `base_url` of `https://user.github.io/repo` a `startPath` of `/login` opens `/repo/login`. `expectUrl` compares the exact path, query, and hash the browser is on, which on that site includes `/repo`. Each step waits up to 10 seconds; set `timeoutMs` (1000 to 30000) to change that. A file holds at most 10 journeys of 30 steps each. A journey stops at its first failing step and the report names it.
 
 `${NAME}` placeholders are read from the environment at run time, so credentials stay in secrets:
 
